@@ -50,12 +50,12 @@ faber corpus --library-home . --target rust gnu/true/src/lib.fab
 | `gnu/dirname` | 1B | Implemented | `-z`, multiple operands, POSIX path rules |
 | `gnu/pwd` | 1B | Implemented | `-L`, `-P`, logical/physical cwd |
 | `gnu/seq` | 1B | Implemented | `-s`, `-w`, `-f`, numeric ranges |
-| `gnu/cat` | 1C | Planned | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
-| `gnu/wc` | 1C | Planned | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
-| `gnu/head` | 1C | Planned | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |
-| `gnu/tail` | 1C | Planned | `-n`, `-c`, `+N` offsets (`-f` tracked in `NORMA_GAPS.md`) |
-| `gnu/tee` | 1C | Planned | `-a`, `-i`, multi-output fanout |
-| `gnu/yes` | 1C | Planned | Infinite output, `SIGPIPE`/`EPIPE` handling |
+| `gnu/cat` | 1C | Implemented | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
+| `gnu/wc` | 1C | Implemented | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
+| `gnu/head` | 1C | Implemented | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |
+| `gnu/tail` | 1C | Implemented | `-n`, `-c`, `+N` offsets (`-f` tracked in `NORMA_GAPS.md`) |
+| `gnu/tee` | 1C | Implemented | `-a`, `-i`, multi-output fanout |
+| `gnu/yes` | 1C | Implemented | Infinite output, `SIGPIPE`/`EPIPE` handling |
 
 ## License
 

@@ -1,0 +1,424 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{wc} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Default output: lines, words, bytes (\texttt{-l}, \texttt{-w}, \texttt{-c}) & POSIX.1-2024 & Supported \\
+\texttt{-c}, \texttt{--bytes} print byte counts & POSIX.1-2024 & Supported \\
+\texttt{-m}, \texttt{--chars} print UTF-8 character counts & POSIX.1-2024 & Supported \\
+\texttt{-w}, \texttt{--words} print whitespace-delimited word counts & POSIX.1-2024 & Supported \\
+\texttt{-l}, \texttt{--lines} print newline counts & POSIX.1-2024 & Supported \\
+\texttt{-L}, \texttt{--max-line-length} print maximum display line width & GNU 9.x & Supported \\
+Multi-file \texttt{total} row and \texttt{stdin} (\texttt{-}) & POSIX.1-2024 & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options or if any input file cannot be read.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "common:cli" let { fail_error, format_version, print_info, read_stdin_all, warn_target }
+
+class WcOpts {
+    mut bool show_lines
+    mut bool show_words
+    mut bool show_chars
+    mut bool show_bytes
+    mut bool show_max_line
+    mut list<string> files
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+class WcCounts {
+    mut int lines
+    mut int words
+    mut int chars
+    mut int bytes
+    mut int max_line
+    mut string label
+    mut bool ok
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: wc [OPTION]... [FILE]...\nPrint newline, word, and byte counts for each FILE, and a total line if\nmore than one FILE is specified.\n\nWith no FILE, or when FILE is -, read standard input.\n\n  -c, --bytes            print the byte counts\n  -m, --chars            print the character counts\n  -l, --lines            print the newline counts\n  -L, --max-line-length  print the maximum display width\n  -w, --words            print the word counts\n      --help             display this help and exit\n      --version          output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("wc")
+}
+
+fn parse_short_flags(mut WcOpts opts, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 99 {
+            opts.show_bytes ← true
+        }
+        elif ch ≡ 109 {
+            opts.show_chars ← true
+        }
+        elif ch ≡ 108 {
+            opts.show_lines ← true
+        }
+        elif ch ≡ 76 {
+            opts.show_max_line ← true
+        }
+        elif ch ≡ 119 {
+            opts.show_words ← true
+        }
+        else {
+            opts.error ← "invalid option in '§'"(arg)
+            break
+        }
+        k ← k + 1
+    }
+}
+
+fn parse_long_flag(mut WcOpts opts, string arg) → void {
+    if arg ≡ "--help" {
+        opts.show_help ← true
+    }
+    elif arg ≡ "--version" {
+        opts.show_version ← true
+    }
+    elif arg ≡ "--bytes" {
+        opts.show_bytes ← true
+    }
+    elif arg ≡ "--chars" {
+        opts.show_chars ← true
+    }
+    elif arg ≡ "--lines" {
+        opts.show_lines ← true
+    }
+    elif arg ≡ "--max-line-length" {
+        opts.show_max_line ← true
+    }
+    elif arg ≡ "--words" {
+        opts.show_words ← true
+    }
+    else {
+        opts.error ← "unrecognized option '§'"(arg)
+    }
+}
+
+fn parse_args(list<string> args) → WcOpts {
+    mut WcOpts opts ← WcOpts { show_lines ← false, show_words ← false, show_chars ← false, show_bytes ← false, show_max_line ← false, files ← [], show_help ← false, show_version ← false, error ← "" }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
+            opts.files.append(arg)
+        }
+        elif arg ≡ "--" {
+            end_opts ← true
+        }
+        elif arg.starts_with("--") {
+            parse_long_flag(mut opts, arg)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+        }
+        else {
+            parse_short_flags(mut opts, arg)
+            if opts.error ≢ "" {
+                break
+            }
+        }
+        i ← i + 1
+    }
+    if num_cols(opts) ≡ 0 {
+        opts.show_lines ← true
+        opts.show_words ← true
+        opts.show_bytes ← true
+    }
+    return opts
+}
+
+fn is_wc_space(u8 ch) → bool {
+    return ch ≡ 32 or ch ≡ 9 or ch ≡ 10 or ch ≡ 11 or ch ≡ 12 or ch ≡ 13
+}
+
+fn is_utf8_cont(u8 ch) → bool {
+    let int v ← ch ↦ int
+    return v ≽ 128 and v ≺ 192
+}
+
+fn count_bytes_data(list<b8> data, string label) → WcCounts {
+    let list<u8> raw ↤ data
+    mut int lines ← 0
+    mut int words ← 0
+    mut int chars ← 0
+    mut int max_line ← 0
+    mut int cur_line ← 0
+    mut bool in_word ← false
+    mut int i ← 0
+    while i ≺ raw.length() {
+        let u8 ch ← raw[i]
+        if ¬ is_utf8_cont(ch) {
+            chars ← chars + 1
+        }
+        if is_wc_space(ch) {
+            in_word ← false
+        }
+        elif ¬ in_word {
+            in_word ← true
+            words ← words + 1
+        }
+        if ch ≡ 10 {
+            lines ← lines + 1
+            if cur_line ≻ max_line {
+                max_line ← cur_line
+            }
+            cur_line ← 0
+        }
+        elif ch ≡ 9 {
+            cur_line ← cur_line + (8 - cur_line % 8)
+        }
+        elif ch ≢ 13 and ¬ is_utf8_cont(ch) {
+            cur_line ← cur_line + 1
+        }
+        i ← i + 1
+    }
+    if cur_line ≻ max_line {
+        max_line ← cur_line
+    }
+    return WcCounts { lines ← lines, words ← words, chars ← chars, bytes ← raw.length(), max_line ← max_line, label ← label, ok ← true }
+}
+
+@ public
+fn wc_summary(list<b8> data) → string {
+    let WcCounts c ← count_bytes_data(data, "")
+    return "lines=§ words=§ chars=§ bytes=§ max=§"(c.lines, c.words, c.chars, c.bytes, c.max_line)
+}
+
+fn num_cols(WcOpts opts) → int {
+    mut int n ← 0
+    if opts.show_lines {
+        n ← n + 1
+    }
+    if opts.show_words {
+        n ← n + 1
+    }
+    if opts.show_chars {
+        n ← n + 1
+    }
+    if opts.show_bytes {
+        n ← n + 1
+    }
+    if opts.show_max_line {
+        n ← n + 1
+    }
+    return n
+}
+
+fn max_int(int a, int b) → int {
+    return when a ≽ b then a else b
+}
+
+fn max_shown_val(WcOpts opts, WcCounts c) → int {
+    mut int m ← 0
+    if opts.show_lines {
+        m ← max_int(m, c.lines)
+    }
+    if opts.show_words {
+        m ← max_int(m, c.words)
+    }
+    if opts.show_chars {
+        m ← max_int(m, c.chars)
+    }
+    if opts.show_bytes {
+        m ← max_int(m, c.bytes)
+    }
+    if opts.show_max_line {
+        m ← max_int(m, c.max_line)
+    }
+    return m
+}
+
+fn pad_num(int val, int width) → string {
+    let string s ← "§"(val)
+    if s.length() ≽ width {
+        return s
+    }
+    mut list<u8> out ← []
+    mut int pad ← width - s.length()
+    while pad ≻ 0 {
+        out.append(32 ↦ u8 ⊥ 0)
+        pad ← pad - 1
+    }
+    let list<u8> raw ↤ s ↦ list<b8>
+    out.extend(raw)
+    return (out ↦ list<b8>) ↦ string ⊥ s
+}
+
+fn format_row(WcOpts opts, WcCounts c, int width) → string {
+    mut list<string> cols ← []
+    if opts.show_lines {
+        cols.append(pad_num(c.lines, width))
+    }
+    if opts.show_words {
+        cols.append(pad_num(c.words, width))
+    }
+    if opts.show_chars {
+        cols.append(pad_num(c.chars, width))
+    }
+    if opts.show_bytes {
+        cols.append(pad_num(c.bytes, width))
+    }
+    if opts.show_max_line {
+        cols.append(pad_num(c.max_line, width))
+    }
+    mut list<u8> out ← []
+    mut int i ← 0
+    while i ≺ cols.length() {
+        if i ≻ 0 {
+            out.append(32 ↦ u8 ⊥ 0)
+        }
+        let list<u8> raw ↤ cols[i] ↦ list<b8>
+        out.extend(raw)
+        i ← i + 1
+    }
+    if c.label ≢ "" {
+        out.append(32 ↦ u8 ⊥ 0)
+        let list<u8> lbl ↤ c.label ↦ list<b8>
+        out.extend(lbl)
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn read_wc_target(string path) → WcCounts {
+    if path ≡ "-" {
+        return count_bytes_data(read_stdin_all(), "-")
+    }
+    if fs.is_directory(path) {
+        warn_target("wc", path, "Is a directory")
+        return WcCounts { lines ← 0, words ← 0, chars ← 0, bytes ← 0, max_line ← 0, label ← path, ok ← false }
+    }
+    do {
+        let list<b8> data ← fs.read_bytes(path)
+        return count_bytes_data(data, path)
+    }
+    catch err {
+        warn_target("wc", path, "No such file or directory")
+        return WcCounts { lines ← 0, words ← 0, chars ← 0, bytes ← 0, max_line ← 0, label ← path, ok ← false }
+    }
+}
+
+fn compute_col_width(WcOpts opts, WcCounts total, int file_count, bool has_stdin) → int {
+    let int cols ← num_cols(opts)
+    if cols ≡ 1 and file_count ≼ 1 {
+        return 1
+    }
+    let string max_s ← "§"(max_shown_val(opts, total))
+    let int digits ← max_s.length()
+    if has_stdin {
+        return max_int(7, digits)
+    }
+    return max_int(1, digits)
+}
+
+fn accumulate_total(mut WcCounts total, WcCounts c) → void {
+    total.lines ← total.lines + c.lines
+    total.words ← total.words + c.words
+    total.chars ← total.chars + c.chars
+    total.bytes ← total.bytes + c.bytes
+    total.max_line ← max_int(total.max_line, c.max_line)
+}
+
+fn run_files(WcOpts opts) → int {
+    mut list<WcCounts> results ← []
+    mut WcCounts total ← WcCounts { lines ← 0, words ← 0, chars ← 0, bytes ← 0, max_line ← 0, label ← "total", ok ← true }
+    mut bool has_stdin ← false
+    mut int exit_code ← 0
+    mut int i ← 0
+    while i ≺ opts.files.length() {
+        let string path ← opts.files[i]
+        if path ≡ "-" {
+            has_stdin ← true
+        }
+        let WcCounts c ← read_wc_target(path)
+        if ¬ c.ok {
+            exit_code ← 1
+        }
+        accumulate_total(mut total, c)
+        results.append(c)
+        i ← i + 1
+    }
+    let int w ← compute_col_width(opts, total, opts.files.length(), has_stdin)
+    mut int j ← 0
+    while j ≺ results.length() {
+        if results[j].ok and print_info(format_row(opts, results[j], w)) ≢ 0 {
+            return 1
+        }
+        j ← j + 1
+    }
+    if opts.files.length() ≻ 1 and print_info(format_row(opts, total, w)) ≢ 0 {
+        return 1
+    }
+    return exit_code
+}
+
+@ public
+fn run(list<string> args) → int {
+    let WcOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("wc", opts.error)
+    }
+    if opts.files.length() ≡ 0 {
+        let WcCounts c ← count_bytes_data(read_stdin_all(), "")
+        let int w ← compute_col_width(opts, c, 0, true)
+        return print_info(format_row(opts, c, w))
+    }
+    return run_files(opts)
+}
+
+main {
+    let list<b8> sample ← "hello world\nfoo\tbar\n" ↦ list<b8>
+    console.print(wc_summary(sample))
+}
+
++++ faber test
+import from "./lib" let { wc_summary, help_text, version_text }
+
+test "counts lines, words, chars, bytes, and max line width" {
+    let list<b8> sample ← "hello world\nfoo\tbar\n" ↦ list<b8>
+    assert wc_summary(sample) ≡ "lines=2 words=4 chars=20 bytes=20 max=11"
+}
+
+test "counts empty input as all zeros" {
+    let list<b8> empty ← "" ↦ list<b8>
+    assert wc_summary(empty) ≡ "lines=0 words=0 chars=0 bytes=0 max=0"
+}
+
+test "handles UTF-8 multibyte chars and no trailing newline" {
+    let list<b8> sample ← "café" ↦ list<b8>
+    assert wc_summary(sample) ≡ "lines=0 words=1 chars=4 bytes=5 max=4"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "wc (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+lines=2 words=4 chars=20 bytes=20 max=11

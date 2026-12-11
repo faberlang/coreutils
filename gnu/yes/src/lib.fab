@@ -1,0 +1,132 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{yes} targeting \textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Repeatedly output \texttt{y} when no operands given & GNU 9.x & Supported \\
+Join operands with single spaces + trailing newline & GNU 9.x & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+Batched write loop + clean exit on \texttt{SIGPIPE}/\texttt{EPIPE} & GNU 9.x & Supported (see \texttt{GAP-002}) \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Exits when killed by \texttt{SIGPIPE} or returns \texttt{0} on \texttt{--help}/\texttt{--version} and \texttt{1} on invalid options or write failure.
+
++++ faber
+import from "norma:console"
+import from "common:cli" let { fail_error, format_version, print_info, write_bytes_safe }
+
+@ public
+fn help_text() → string {
+    return "Usage: yes [STRING]...\n  or:  yes OPTION\nRepeatedly output a line with all specified STRING(s), or 'y'.\n\n      --help     display this help and exit\n      --version  output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("yes")
+}
+
+@ public
+fn yes_line(list<string> operands) → string {
+    if operands.length() ≡ 0 {
+        return "y\n"
+    }
+    mut list<u8> out ← []
+    mut int i ← 0
+    while i ≺ operands.length() {
+        if i ≻ 0 {
+            out.append(32 ↦ u8 ⊥ 0)
+        }
+        let list<u8> part ↤ operands[i] ↦ list<b8>
+        out.extend(part)
+        i ← i + 1
+    }
+    out.append(10 ↦ u8 ⊥ 0)
+    return (out ↦ list<b8>) ↦ string ⊥ "y\n"
+}
+
+@ public
+fn yes_chunk(string line, int min_bytes) → list<b8> {
+    let list<u8> unit ↤ line ↦ list<b8>
+    mut list<u8> buf ← []
+    if unit.length() ≡ 0 {
+        return buf ↦ list<b8>
+    }
+    buf.extend(unit)
+    while buf.length() ≺ min_bytes {
+        buf.extend(unit)
+    }
+    return buf ↦ list<b8>
+}
+
+@ public
+fn run(list<string> args) → int {
+    mut list<string> operands ← []
+    mut int start ← 0
+    if args.length() ≻ 0 {
+        let string first ← args[0]
+        if first ≡ "--help" {
+            return print_info(help_text())
+        }
+        if first ≡ "--version" {
+            return print_info(version_text())
+        }
+        if first ≡ "--" {
+            start ← 1
+        }
+        elif first.starts_with("--") {
+            return fail_error("yes", "unrecognized option '§'"(first))
+        }
+        elif first.starts_with("-") and first.length() ≻ 1 {
+            return fail_error("yes", "invalid option -- '§'"(first[1 ‥ 2]))
+        }
+    }
+    mut int i ← start
+    while i ≺ args.length() {
+        operands.append(args[i])
+        i ← i + 1
+    }
+    let list<b8> chunk ← yes_chunk(yes_line(operands), 8192)
+    while true {
+        if ¬ write_bytes_safe(chunk) {
+            return 0
+        }
+    }
+}
+
+main {
+    console.write_partial(yes_line([]))
+    console.write_partial(yes_line(["hello", "world"]))
+}
+
++++ faber test
+import from "./lib" let { yes_line, yes_chunk, help_text, version_text }
+
+test "defaults to y newline when no operands given" {
+    assert yes_line([]) ≡ "y\n"
+}
+
+test "joins multiple operands with spaces" {
+    assert yes_line(["hello", "world"]) ≡ "hello world\n"
+    assert yes_line(["--help"]) ≡ "--help\n"
+}
+
+test "builds batched write chunk at least min_bytes" {
+    let list<b8> chunk ← yes_chunk("y\n", 10)
+    assert chunk.length() ≡ 10
+    assert (chunk ↦ string ⊥ "") ≡ "y\ny\ny\ny\ny\n"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "yes (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+y
+hello world

@@ -19,6 +19,9 @@ as \texttt{common:cli} via \texttt{library\_home = "../.."} in their
   \item \texttt{is\_sole\_flag(args, flag)} — returns \texttt{true} only when
         \texttt{args} contains a single element equal to \texttt{flag},
         matching GNU \texttt{true}/\texttt{false} option semantics.
+  \item \texttt{write\_bytes\_safe(data)} and \texttt{read\_stdin\_all()} —
+        raw byte I/O helpers guarding empty-buffer writes and draining
+        \texttt{stdin} until EOF.
 \end{itemize}
 
 +++ faber
@@ -52,6 +55,37 @@ fn is_sole_flag(list<string> args, string flag) → bool {
 }
 
 @ public
+fn write_bytes_safe(list<b8> data) → bool {
+    if data.length() ≡ 0 {
+        return true
+    }
+    do {
+        console.write_bytes(data)
+    }
+    catch err {
+        return false
+    }
+    return true
+}
+
+@ public
+fn read_stdin_all() → list<b8> {
+    mut list<u8> out ← []
+    while true {
+        let list<b8> ∪ none chunk ← console.read_bytes(65536)
+        if chunk ≡ null {
+            break
+        }
+        let list<u8> raw ↤ chunk
+        if raw.length() ≡ 0 {
+            break
+        }
+        out.extend(raw)
+    }
+    return out ↦ list<b8>
+}
+
+@ public
 fn emit_terminated(string text, bool zero_term) → bool {
     mut list<u8> bytes ↤ text ↦ list<b8>
     if zero_term {
@@ -60,13 +94,7 @@ fn emit_terminated(string text, bool zero_term) → bool {
     else {
         bytes.append(10 ↦ u8 ⊥ 0)
     }
-    do {
-        console.write_bytes(bytes ↦ list<b8>)
-    }
-    catch err {
-        return false
-    }
-    return true
+    return write_bytes_safe(bytes ↦ list<b8>)
 }
 
 @ public
@@ -78,6 +106,16 @@ fn fail_error(string prog, string message) → int {
         return 1
     }
     return 1
+}
+
+@ public
+fn warn_target(string prog, string target, string message) → void {
+    do {
+        console.warn_line(format_target_error(prog, target, message))
+    }
+    catch err {
+        return
+    }
 }
 
 @ public

@@ -1,0 +1,486 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{tail} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Default last 10 lines; multi-file headers and \texttt{stdin} (\texttt{-}) & POSIX.1-2024 & Supported \\
+\texttt{-n [+]NUM}, \texttt{--lines=[+]NUM} (leading \texttt{+}: from 1-based line \texttt{NUM}) & POSIX.1-2024 & Supported \\
+\texttt{-c [+]NUM}, \texttt{--bytes=[+]NUM} (leading \texttt{+}: from 1-based byte \texttt{NUM}) & GNU 9.x & Supported \\
+Size suffixes (\texttt{b}, \texttt{kB}, \texttt{K}/\texttt{KiB}, \texttt{MB}, \texttt{M}/\texttt{MiB}, \texttt{GB}, \texttt{G}/\texttt{GiB}, \texttt{TB}, \texttt{T}/\texttt{TiB}) & GNU 9.x & Supported \\
+Legacy \texttt{-NUM} shorthand & GNU 9.x & Supported \\
+\texttt{-q}/\texttt{--quiet}/\texttt{--silent}, \texttt{-v}/\texttt{--verbose}, \texttt{-z}/\texttt{--zero-terminated} & GNU 9.x & Supported \\
+\texttt{-f}, \texttt{--follow} live file following & GNU 9.x & Tracked in \texttt{NORMA\_GAPS.md} (\texttt{GAP-003}) \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options/counts, unsupported \texttt{-f}, or if any input file cannot be read.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "common:cli" let { fail_error, format_version, print_info, read_stdin_all, warn_target, write_bytes_safe }
+
+class TailOpts {
+    mut bool by_bytes
+    mut bool from_start
+    mut int count
+    mut int header_mode
+    mut bool zero_term
+    mut bool follow
+    mut list<string> files
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+class ParsedCount {
+    mut bool valid
+    mut bool plus_prefix
+    mut int value
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: tail [OPTION]... [FILE]...\nPrint the last 10 lines of each FILE to standard output.\nWith more than one FILE, precede each with a header giving the file name.\n\nWith no FILE, or when FILE is -, read standard input.\n\n  -c, --bytes=[+]NUM       output the last NUM bytes; or use -c +NUM to\n                             output starting with byte NUM of each file\n  -f, --follow             output appended data as the file grows (tracked in NORMA_GAPS.md)\n  -n, --lines=[+]NUM       output the last NUM lines, instead of the last 10;\n                             or use -n +NUM to output starting with line NUM\n  -q, --quiet, --silent    never output headers giving file names\n  -v, --verbose            always output headers giving file names\n  -z, --zero-terminated    line delimiter is NUL, not newline\n      --help               display this help and exit\n      --version            output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("tail")
+}
+
+fn slice_bytes_text(list<u8> bytes, int start, int end) → string {
+    mut list<u8> out ← []
+    mut int i ← start
+    while i ≺ end {
+        out.append(bytes[i])
+        i ← i + 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn si_multiplier(string suf) → int {
+    if suf ≡ "kB" {
+        return 1000
+    }
+    if suf ≡ "MB" {
+        return 1000000
+    }
+    if suf ≡ "GB" {
+        return 1000000000
+    }
+    if suf ≡ "TB" {
+        return 1000000000000
+    }
+    return 0
+}
+
+fn suffix_multiplier(string suf) → int {
+    if suf ≡ "" {
+        return 1
+    }
+    if suf ≡ "b" {
+        return 512
+    }
+    if suf ≡ "K" or suf ≡ "k" or suf ≡ "KiB" {
+        return 1024
+    }
+    if suf ≡ "M" or suf ≡ "MiB" {
+        return 1048576
+    }
+    if suf ≡ "G" or suf ≡ "GiB" {
+        return 1073741824
+    }
+    if suf ≡ "T" or suf ≡ "TiB" {
+        return 1099511627776
+    }
+    return si_multiplier(suf)
+}
+
+fn parse_count(string text) → ParsedCount {
+    mut ParsedCount res ← ParsedCount { valid ← false, plus_prefix ← false, value ← 0 }
+    let list<u8> bytes ↤ text ↦ list<b8>
+    let int n ← bytes.length()
+    if n ≡ 0 {
+        return res
+    }
+    mut int i ← 0
+    if bytes[0] ≡ 43 {
+        res.plus_prefix ← true
+        i ← 1
+    }
+    elif bytes[0] ≡ 45 {
+        i ← 1
+    }
+    mut int val ← 0
+    mut int digits ← 0
+    while i ≺ n and bytes[i] ≽ 48 and bytes[i] ≼ 57 {
+        val ← val * 10 + ((bytes[i] ↦ int) - 48)
+        digits ← digits + 1
+        i ← i + 1
+    }
+    if digits ≡ 0 {
+        return res
+    }
+    let string suf ← slice_bytes_text(bytes, i, n)
+    let int mult ← suffix_multiplier(suf)
+    if mult ≡ 0 {
+        return res
+    }
+    res.valid ← true
+    res.value ← val * mult
+    return res
+}
+
+fn apply_count_opt(mut TailOpts opts, string val_str, bool by_bytes) → void {
+    let ParsedCount pc ← parse_count(val_str)
+    if ¬ pc.valid {
+        let string kind ← when by_bytes then "bytes" else "lines"
+        opts.error ← "invalid number of §: '§'"(kind, val_str)
+        return
+    }
+    opts.by_bytes ← by_bytes
+    opts.from_start ← pc.plus_prefix
+    opts.count ← pc.value
+}
+
+fn is_legacy_count(string arg) → bool {
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    return bytes.length() ≽ 2 and bytes[0] ≡ 45 and bytes[1] ≽ 48 and bytes[1] ≼ 57
+}
+
+fn take_opt_arg(mut TailOpts opts, list<string> args, int idx, list<u8> bytes, int k, bool by_bytes, string flag_ch) → int {
+    if k + 1 ≺ bytes.length() {
+        apply_count_opt(mut opts, slice_bytes_text(bytes, k + 1, bytes.length()), by_bytes)
+        return idx + 1
+    }
+    if idx + 1 ≺ args.length() {
+        apply_count_opt(mut opts, args[idx + 1], by_bytes)
+        return idx + 2
+    }
+    opts.error ← "option requires an argument -- '§'"(flag_ch)
+    return args.length()
+}
+
+fn parse_short_flags(mut TailOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    if is_legacy_count(arg) {
+        apply_count_opt(mut opts, arg[1 ‥ arg.length()], false)
+        return idx + 1
+    }
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 113 {
+            opts.header_mode ← -1
+            k ← k + 1
+        }
+        elif ch ≡ 118 {
+            opts.header_mode ← 1
+            k ← k + 1
+        }
+        elif ch ≡ 122 {
+            opts.zero_term ← true
+            k ← k + 1
+        }
+        elif ch ≡ 102 {
+            opts.follow ← true
+            k ← k + 1
+        }
+        elif ch ≡ 110 {
+            return take_opt_arg(mut opts, args, idx, bytes, k, false, "n")
+        }
+        elif ch ≡ 99 {
+            return take_opt_arg(mut opts, args, idx, bytes, k, true, "c")
+        }
+        else {
+            opts.error ← "invalid option in '§'"(arg)
+            return args.length()
+        }
+    }
+    return idx + 1
+}
+
+fn parse_long_count_flag(mut TailOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    if arg.starts_with("--lines=") {
+        apply_count_opt(mut opts, arg[8 ‥ arg.length()], false)
+        return idx + 1
+    }
+    if arg ≡ "--lines" {
+        if idx + 1 ≽ args.length() {
+            opts.error ← "option '--lines' requires an argument"
+            return args.length()
+        }
+        apply_count_opt(mut opts, args[idx + 1], false)
+        return idx + 2
+    }
+    if arg.starts_with("--bytes=") {
+        apply_count_opt(mut opts, arg[8 ‥ arg.length()], true)
+        return idx + 1
+    }
+    if arg ≡ "--bytes" {
+        if idx + 1 ≽ args.length() {
+            opts.error ← "option '--bytes' requires an argument"
+            return args.length()
+        }
+        apply_count_opt(mut opts, args[idx + 1], true)
+        return idx + 2
+    }
+    opts.error ← "unrecognized option '§'"(arg)
+    return args.length()
+}
+
+fn parse_long_flag(mut TailOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    if arg ≡ "--help" {
+        opts.show_help ← true
+        return args.length()
+    }
+    if arg ≡ "--version" {
+        opts.show_version ← true
+        return args.length()
+    }
+    if arg ≡ "--quiet" or arg ≡ "--silent" {
+        opts.header_mode ← -1
+        return idx + 1
+    }
+    if arg ≡ "--verbose" {
+        opts.header_mode ← 1
+        return idx + 1
+    }
+    if arg ≡ "--zero-terminated" {
+        opts.zero_term ← true
+        return idx + 1
+    }
+    if arg ≡ "--follow" or arg.starts_with("--follow=") {
+        opts.follow ← true
+        return idx + 1
+    }
+    return parse_long_count_flag(mut opts, args, idx)
+}
+
+fn parse_args(list<string> args) → TailOpts {
+    mut TailOpts opts ← TailOpts { by_bytes ← false, from_start ← false, count ← 10, header_mode ← 0, zero_term ← false, follow ← false, files ← [], show_help ← false, show_version ← false, error ← "" }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
+            opts.files.append(arg)
+            i ← i + 1
+        }
+        elif arg ≡ "--" {
+            end_opts ← true
+            i ← i + 1
+        }
+        elif arg.starts_with("--") {
+            i ← parse_long_flag(mut opts, args, i)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+        }
+        else {
+            i ← parse_short_flags(mut opts, args, i)
+            if opts.error ≢ "" {
+                break
+            }
+        }
+    }
+    return opts
+}
+
+fn copy_suffix(list<u8> raw, int start) → list<b8> {
+    mut list<u8> out ← []
+    mut int pos ← start
+    if pos ≺ 0 {
+        pos ← 0
+    }
+    while pos ≺ raw.length() {
+        out.append(raw[pos])
+        pos ← pos + 1
+    }
+    return out ↦ list<b8>
+}
+
+fn slice_tail_lines(list<u8> raw, int count, bool from_start, u8 delim) → list<b8> {
+    let int n ← raw.length()
+    if from_start {
+        if count ≼ 1 {
+            return raw ↦ list<b8>
+        }
+        mut int line ← 1
+        mut int i ← 0
+        while i ≺ n {
+            if raw[i] ≡ delim {
+                line ← line + 1
+                if line ≡ count {
+                    return copy_suffix(raw, i + 1)
+                }
+            }
+            i ← i + 1
+        }
+        return []
+    }
+    if count ≼ 0 or n ≡ 0 {
+        return []
+    }
+    mut int lines ← 0
+    mut int pos ← n - 1
+    if raw[pos] ≡ delim {
+        pos ← pos - 1
+    }
+    while pos ≽ 0 {
+        if raw[pos] ≡ delim {
+            lines ← lines + 1
+            if lines ≡ count {
+                return copy_suffix(raw, pos + 1)
+            }
+        }
+        pos ← pos - 1
+    }
+    return raw ↦ list<b8>
+}
+
+fn tail_transform(TailOpts opts, list<b8> data) → list<b8> {
+    let list<u8> raw ↤ data
+    if opts.by_bytes {
+        if opts.from_start {
+            let int offset ← when opts.count ≼ 1 then 0 else opts.count - 1
+            if offset ≽ raw.length() {
+                return []
+            }
+            return copy_suffix(raw, offset)
+        }
+        if opts.count ≼ 0 {
+            return []
+        }
+        return copy_suffix(raw, raw.length() - opts.count)
+    }
+    let u8 delim ← (when opts.zero_term then 0 else 10) ↦ u8 ⊥ 0
+    return slice_tail_lines(raw, opts.count, opts.from_start, delim)
+}
+
+@ public
+fn tail_bytes(list<string> flag_args, list<b8> input) → list<b8> {
+    let TailOpts opts ← parse_args(flag_args)
+    if opts.error ≢ "" {
+        return []
+    }
+    return tail_transform(opts, input)
+}
+
+fn emit_header(string path, bool first_printed) → bool {
+    let string label ← when path ≡ "-" then "standard input" else path
+    let string prefix ← when first_printed then "\n==> § <==\n"(label) else "==> § <==\n"(label)
+    return write_bytes_safe(prefix ↦ list<b8>)
+}
+
+fn process_target(TailOpts opts, string path, bool show_headers, bool first_printed) → bool {
+    if path ≡ "-" {
+        let list<b8> data ← read_stdin_all()
+        if show_headers and ¬ emit_header(path, first_printed) {
+            return false
+        }
+        return write_bytes_safe(tail_transform(opts, data))
+    }
+    if fs.is_directory(path) {
+        warn_target("tail", path, "Is a directory")
+        return false
+    }
+    do {
+        let list<b8> data ← fs.read_bytes(path)
+        if show_headers and ¬ emit_header(path, first_printed) {
+            return false
+        }
+        return write_bytes_safe(tail_transform(opts, data))
+    }
+    catch err {
+        warn_target("tail", path, "cannot open for reading: No such file or directory")
+        return false
+    }
+}
+
+@ public
+fn run(list<string> args) → int {
+    let TailOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("tail", opts.error)
+    }
+    if opts.follow {
+        return fail_error("tail", "--follow (-f) is not yet supported (tracked in NORMA_GAPS.md GAP-003)")
+    }
+    mut list<string> targets ← copy opts.files
+    if targets.length() ≡ 0 {
+        targets.append("-")
+    }
+    let bool show_headers ← opts.header_mode ≡ 1 or (opts.header_mode ≡ 0 and targets.length() ≻ 1)
+    mut bool printed_any ← false
+    mut int exit_code ← 0
+    mut int i ← 0
+    while i ≺ targets.length() {
+        if process_target(opts, targets[i], show_headers, printed_any) {
+            printed_any ← true
+        }
+        else {
+            exit_code ← 1
+        }
+        i ← i + 1
+    }
+    return exit_code
+}
+
+main {
+    let list<b8> sample ← "one\ntwo\nthree\nfour\n" ↦ list<b8>
+    let list<b8> out ← tail_bytes(["-n", "2"], sample)
+    console.write_partial(out ↦ string ⊥ "")
+}
+
++++ faber test
+import from "./lib" let { tail_bytes, help_text, version_text }
+
+fn as_text(list<b8> bs) → string {
+    return bs ↦ string ⊥ ""
+}
+
+test "selects last N lines and +N starting line offset" {
+    let list<b8> raw ← "a\nb\nc\nd\n" ↦ list<b8>
+    assert as_text(tail_bytes(["-n", "2"], raw)) ≡ "c\nd\n"
+    assert as_text(tail_bytes(["-n", "+3"], raw)) ≡ "c\nd\n"
+    assert as_text(tail_bytes(["-n", "0"], raw)) ≡ ""
+}
+
+test "selects last N bytes and +N byte offset" {
+    let list<b8> raw ← "abcdef" ↦ list<b8>
+    assert as_text(tail_bytes(["-c", "3"], raw)) ≡ "def"
+    assert as_text(tail_bytes(["-c", "+4"], raw)) ≡ "def"
+    assert as_text(tail_bytes(["-c", "+1"], raw)) ≡ "abcdef"
+}
+
+test "handles input without trailing newline" {
+    let list<b8> raw ← "no newline" ↦ list<b8>
+    assert as_text(tail_bytes(["-n", "2"], raw)) ≡ "no newline"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "tail (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+three
+four

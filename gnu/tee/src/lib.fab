@@ -1,0 +1,208 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{tee} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Copy \texttt{stdin} to \texttt{stdout} and each output \texttt{FILE} & POSIX.1-2024 & Supported \\
+Treat \texttt{-} operand as an extra \texttt{stdout} copy & GNU 9.x & Supported \\
+\texttt{-a}, \texttt{--append} append to given files & POSIX.1-2024 & Supported (binary via read-concat-write; see \texttt{GAP-001}) \\
+\texttt{-i}, \texttt{--ignore-interrupts} ignore \texttt{SIGINT} & POSIX.1-2024 & Accepted (no-op pending \texttt{GAP-002}) \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options or if any output file or \texttt{stdout} fails to write.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "common:cli" let { fail_error, format_version, print_info, read_stdin_all, warn_target, write_bytes_safe }
+
+class TeeOpts {
+    mut bool append_mode
+    mut bool ignore_interrupts
+    mut list<string> files
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: tee [OPTION]... [FILE]...\nCopy standard input to each FILE, and also to standard output.\n\n  -a, --append              append to the given FILEs, do not overwrite\n  -i, --ignore-interrupts   ignore interrupt signals\n      --help                display this help and exit\n      --version             output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("tee")
+}
+
+fn parse_short_flags(mut TeeOpts opts, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 97 {
+            opts.append_mode ← true
+        }
+        elif ch ≡ 105 {
+            opts.ignore_interrupts ← true
+        }
+        else {
+            opts.error ← "invalid option in '§'"(arg)
+            break
+        }
+        k ← k + 1
+    }
+}
+
+fn parse_long_flag(mut TeeOpts opts, string arg) → void {
+    if arg ≡ "--help" {
+        opts.show_help ← true
+    }
+    elif arg ≡ "--version" {
+        opts.show_version ← true
+    }
+    elif arg ≡ "--append" {
+        opts.append_mode ← true
+    }
+    elif arg ≡ "--ignore-interrupts" {
+        opts.ignore_interrupts ← true
+    }
+    else {
+        opts.error ← "unrecognized option '§'"(arg)
+    }
+}
+
+fn parse_args(list<string> args) → TeeOpts {
+    mut TeeOpts opts ← TeeOpts { append_mode ← false, ignore_interrupts ← false, files ← [], show_help ← false, show_version ← false, error ← "" }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
+            opts.files.append(arg)
+        }
+        elif arg ≡ "--" {
+            end_opts ← true
+        }
+        elif arg.starts_with("--") {
+            parse_long_flag(mut opts, arg)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+        }
+        else {
+            parse_short_flags(mut opts, arg)
+            if opts.error ≢ "" {
+                break
+            }
+        }
+        i ← i + 1
+    }
+    return opts
+}
+
+@ public
+fn merge_bytes(list<b8> existing, list<b8> incoming) → list<b8> {
+    mut list<u8> out ↤ existing
+    let list<u8> extra ↤ incoming
+    out.extend(extra)
+    return out ↦ list<b8>
+}
+
+fn write_target(string path, list<b8> data, bool append_mode) → bool {
+    if path ≡ "-" {
+        return write_bytes_safe(data)
+    }
+    if fs.is_directory(path) {
+        warn_target("tee", path, "Is a directory")
+        return false
+    }
+    if append_mode and fs.exists(path) {
+        do {
+            let list<b8> existing ← fs.read_bytes(path)
+            fs.write_bytes(path, merge_bytes(existing, data))
+            return true
+        }
+        catch err {
+            warn_target("tee", path, "cannot open for appending")
+            return false
+        }
+    }
+    do {
+        fs.write_bytes(path, data)
+        return true
+    }
+    catch err {
+        warn_target("tee", path, "cannot open for writing")
+        return false
+    }
+}
+
+@ public
+fn run(list<string> args) → int {
+    let TeeOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("tee", opts.error)
+    }
+    let list<b8> data ← read_stdin_all()
+    mut int exit_code ← 0
+    if ¬ write_bytes_safe(data) {
+        exit_code ← 1
+    }
+    mut int i ← 0
+    while i ≺ opts.files.length() {
+        if ¬ write_target(opts.files[i], data, opts.append_mode) {
+            exit_code ← 1
+        }
+        i ← i + 1
+    }
+    return exit_code
+}
+
+main {
+    let list<b8> merged ← merge_bytes("first\n" ↦ list<b8>, "second\n" ↦ list<b8>)
+    console.write_partial(merged ↦ string ⊥ "")
+}
+
++++ faber test
+import from "./lib" let { merge_bytes, help_text, version_text }
+
+fn as_text(list<b8> bs) → string {
+    return bs ↦ string ⊥ ""
+}
+
+test "merges existing and incoming byte buffers for append mode" {
+    let list<b8> a ← "hello " ↦ list<b8>
+    let list<b8> b ← "world\n" ↦ list<b8>
+    assert as_text(merge_bytes(a, b)) ≡ "hello world\n"
+}
+
+test "handles empty buffers cleanly" {
+    let list<b8> empty ← "" ↦ list<b8>
+    let list<b8> data ← "abc" ↦ list<b8>
+    assert as_text(merge_bytes(empty, data)) ≡ "abc"
+    assert as_text(merge_bytes(data, empty)) ≡ "abc"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "tee (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+first
+second

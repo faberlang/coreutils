@@ -1,0 +1,377 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{cat} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Concatenate multiple files and \texttt{stdin} (\texttt{-}) & POSIX.1-2024 & Supported \\
+\texttt{-u} unbuffered (ignored) & POSIX.1-2024 & Supported \\
+\texttt{-n}, \texttt{--number} number all output lines & GNU 9.x & Supported \\
+\texttt{-b}, \texttt{--number-nonblank} (overrides \texttt{-n}) & GNU 9.x & Supported \\
+\texttt{-s}, \texttt{--squeeze-blank} collapse repeated blank lines & GNU 9.x & Supported \\
+\texttt{-E}, \texttt{--show-ends} print \texttt{\$} at end of each line & GNU 9.x & Supported \\
+\texttt{-T}, \texttt{--show-tabs} display TAB as \texttt{\^{}I} & GNU 9.x & Supported \\
+\texttt{-v}, \texttt{--show-nonprinting} caret / \texttt{M-} notation & GNU 9.x & Supported \\
+\texttt{-e} (\texttt{-vE}), \texttt{-t} (\texttt{-vT}), \texttt{-A}/\texttt{--show-all} (\texttt{-vET}) & GNU 9.x & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options or if any input file cannot be read or output fails.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "common:cli" let { fail_error, format_version, print_info, read_stdin_all, warn_target, write_bytes_safe }
+
+class CatOpts {
+    mut bool number_all
+    mut bool number_nonblank
+    mut bool squeeze_blank
+    mut bool show_ends
+    mut bool show_tabs
+    mut bool show_nonprinting
+    mut list<string> files
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+class CatState {
+    mut int line_num
+    mut bool at_line_start
+    mut bool prev_blank
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: cat [OPTION]... [FILE]...\nConcatenate FILE(s) to standard output.\n\nWith no FILE, or when FILE is -, read standard input.\n\n  -A, --show-all           equivalent to -vET\n  -b, --number-nonblank    number nonempty output lines, overrides -n\n  -e                       equivalent to -vE\n  -E, --show-ends          display $ at end of each line\n  -n, --number             number all output lines\n  -s, --squeeze-blank      suppress repeated empty output lines\n  -t                       equivalent to -vT\n  -T, --show-tabs          display TAB characters as ^I\n  -u                       (ignored)\n  -v, --show-nonprinting   use ^ and M- notation, except for LFD and TAB\n      --help               display this help and exit\n      --version            output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("cat")
+}
+
+fn apply_short_flag(mut CatOpts opts, u8 ch, string arg) → bool {
+    if ch ≡ 65 {
+        opts.show_nonprinting ← true
+        opts.show_ends ← true
+        opts.show_tabs ← true
+    }
+    elif ch ≡ 98 {
+        opts.number_nonblank ← true
+    }
+    elif ch ≡ 101 {
+        opts.show_nonprinting ← true
+        opts.show_ends ← true
+    }
+    elif ch ≡ 69 {
+        opts.show_ends ← true
+    }
+    elif ch ≡ 110 {
+        opts.number_all ← true
+    }
+    elif ch ≡ 115 {
+        opts.squeeze_blank ← true
+    }
+    elif ch ≡ 116 {
+        opts.show_nonprinting ← true
+        opts.show_tabs ← true
+    }
+    elif ch ≡ 84 {
+        opts.show_tabs ← true
+    }
+    elif ch ≡ 117 {
+        return true
+    }
+    elif ch ≡ 118 {
+        opts.show_nonprinting ← true
+    }
+    else {
+        opts.error ← "invalid option in '§'"(arg)
+        return false
+    }
+    return true
+}
+
+fn parse_short_flags(mut CatOpts opts, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        if ¬ apply_short_flag(mut opts, bytes[k], arg) {
+            break
+        }
+        k ← k + 1
+    }
+}
+
+fn parse_long_flag(mut CatOpts opts, string arg) → void {
+    if arg ≡ "--help" {
+        opts.show_help ← true
+    }
+    elif arg ≡ "--version" {
+        opts.show_version ← true
+    }
+    elif arg ≡ "--show-all" {
+        opts.show_nonprinting ← true
+        opts.show_ends ← true
+        opts.show_tabs ← true
+    }
+    elif arg ≡ "--number-nonblank" {
+        opts.number_nonblank ← true
+    }
+    elif arg ≡ "--show-ends" {
+        opts.show_ends ← true
+    }
+    elif arg ≡ "--number" {
+        opts.number_all ← true
+    }
+    elif arg ≡ "--squeeze-blank" {
+        opts.squeeze_blank ← true
+    }
+    elif arg ≡ "--show-tabs" {
+        opts.show_tabs ← true
+    }
+    elif arg ≡ "--show-nonprinting" {
+        opts.show_nonprinting ← true
+    }
+    else {
+        opts.error ← "unrecognized option '§'"(arg)
+    }
+}
+
+fn parse_args(list<string> args) → CatOpts {
+    mut CatOpts opts ← CatOpts { number_all ← false, number_nonblank ← false, squeeze_blank ← false, show_ends ← false, show_tabs ← false, show_nonprinting ← false, files ← [], show_help ← false, show_version ← false, error ← "" }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
+            opts.files.append(arg)
+        }
+        elif arg ≡ "--" {
+            end_opts ← true
+        }
+        elif arg.starts_with("--") {
+            parse_long_flag(mut opts, arg)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+        }
+        else {
+            parse_short_flags(mut opts, arg)
+            if opts.error ≢ "" {
+                break
+            }
+        }
+        i ← i + 1
+    }
+    return opts
+}
+
+fn append_line_number(mut list<u8> out, int num) → void {
+    let string digits ← "§"(num)
+    mut int pad ← 6 - digits.length()
+    while pad ≻ 0 {
+        out.append(32 ↦ u8 ⊥ 0)
+        pad ← pad - 1
+    }
+    let list<u8> raw ↤ digits ↦ list<b8>
+    out.extend(raw)
+    out.append(9 ↦ u8 ⊥ 0)
+}
+
+fn append_ascii_vis(mut list<u8> out, int v) → void {
+    if v ≺ 32 {
+        out.append(94 ↦ u8 ⊥ 0)
+        out.append((v + 64) ↦ u8 ⊥ 0)
+    }
+    elif v ≡ 127 {
+        out.append(94 ↦ u8 ⊥ 0)
+        out.append(63 ↦ u8 ⊥ 0)
+    }
+    else {
+        out.append(v ↦ u8 ⊥ 0)
+    }
+}
+
+fn append_nonprinting(mut list<u8> out, u8 ch) → void {
+    let int v ← ch ↦ int
+    if v ≺ 128 {
+        append_ascii_vis(mut out, v)
+        return
+    }
+    out.append(77 ↦ u8 ⊥ 0)
+    out.append(45 ↦ u8 ⊥ 0)
+    append_ascii_vis(mut out, v - 128)
+}
+
+fn emit_cat_byte(mut list<u8> out, CatOpts opts, u8 ch) → void {
+    if ch ≡ 9 and opts.show_tabs {
+        out.append(94 ↦ u8 ⊥ 0)
+        out.append(73 ↦ u8 ⊥ 0)
+        return
+    }
+    if opts.show_nonprinting and ch ≢ 9 {
+        append_nonprinting(mut out, ch)
+        return
+    }
+    out.append(ch)
+}
+
+fn handle_newline(mut list<u8> out, mut CatState st, CatOpts opts) → void {
+    if st.at_line_start {
+        if opts.squeeze_blank and st.prev_blank {
+            return
+        }
+        st.prev_blank ← true
+        if opts.number_all and ¬ opts.number_nonblank {
+            append_line_number(mut out, st.line_num)
+            st.line_num ← st.line_num + 1
+        }
+    }
+    else {
+        st.prev_blank ← false
+    }
+    if opts.show_ends {
+        out.append(36 ↦ u8 ⊥ 0)
+    }
+    out.append(10 ↦ u8 ⊥ 0)
+    st.at_line_start ← true
+}
+
+fn has_transform(CatOpts opts) → bool {
+    return opts.number_all or opts.number_nonblank or opts.squeeze_blank or opts.show_ends or opts.show_tabs or opts.show_nonprinting
+}
+
+fn transform_chunk(mut CatState st, CatOpts opts, list<b8> data) → list<b8> {
+    if ¬ has_transform(opts) {
+        return data
+    }
+    let list<u8> raw ↤ data
+    mut list<u8> out ← []
+    mut int i ← 0
+    while i ≺ raw.length() {
+        let u8 ch ← raw[i]
+        if ch ≡ 10 {
+            handle_newline(mut out, mut st, opts)
+        }
+        else {
+            if st.at_line_start {
+                st.prev_blank ← false
+                if opts.number_all or opts.number_nonblank {
+                    append_line_number(mut out, st.line_num)
+                    st.line_num ← st.line_num + 1
+                }
+                st.at_line_start ← false
+            }
+            emit_cat_byte(mut out, opts, ch)
+        }
+        i ← i + 1
+    }
+    return out ↦ list<b8>
+}
+
+@ public
+fn cat_bytes(list<string> flag_args, list<b8> input) → list<b8> {
+    let CatOpts opts ← parse_args(flag_args)
+    mut CatState st ← CatState { line_num ← 1, at_line_start ← true, prev_blank ← false }
+    return transform_chunk(mut st, opts, input)
+}
+
+fn process_source(mut CatState st, CatOpts opts, string path) → bool {
+    if path ≡ "-" {
+        let list<b8> data ← read_stdin_all()
+        return write_bytes_safe(transform_chunk(mut st, opts, data))
+    }
+    if fs.is_directory(path) {
+        warn_target("cat", path, "Is a directory")
+        return false
+    }
+    do {
+        let list<b8> data ← fs.read_bytes(path)
+        return write_bytes_safe(transform_chunk(mut st, opts, data))
+    }
+    catch err {
+        warn_target("cat", path, "No such file or directory")
+        return false
+    }
+}
+
+@ public
+fn run(list<string> args) → int {
+    let CatOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("cat", opts.error)
+    }
+    mut list<string> targets ← copy opts.files
+    if targets.length() ≡ 0 {
+        targets.append("-")
+    }
+    mut CatState st ← CatState { line_num ← 1, at_line_start ← true, prev_blank ← false }
+    mut int exit_code ← 0
+    mut int i ← 0
+    while i ≺ targets.length() {
+        if ¬ process_source(mut st, opts, targets[i]) {
+            exit_code ← 1
+        }
+        i ← i + 1
+    }
+    return exit_code
+}
+
+main {
+    let list<b8> sample ← "a\n\n\nb\tc\n" ↦ list<b8>
+    let list<b8> rendered ← cat_bytes(["-b", "-s", "-E", "-T"], sample)
+    console.write_partial(rendered ↦ string ⊥ "")
+}
+
++++ faber test
+import from "./lib" let { cat_bytes, help_text, version_text }
+
+fn as_text(list<b8> bs) → string {
+    return bs ↦ string ⊥ ""
+}
+
+test "passes through bytes unchanged with no flags" {
+    let list<b8> raw ← "hello\nworld\n" ↦ list<b8>
+    assert as_text(cat_bytes([], raw)) ≡ "hello\nworld\n"
+}
+
+test "numbers all lines with -n and nonblank lines with -b" {
+    let list<b8> raw ← "a\n\nb\n" ↦ list<b8>
+    assert as_text(cat_bytes(["-n"], raw)) ≡ "     1\ta\n     2\t\n     3\tb\n"
+    assert as_text(cat_bytes(["-b"], raw)) ≡ "     1\ta\n\n     2\tb\n"
+}
+
+test "squeezes blank lines and marks ends and tabs" {
+    let list<b8> raw ← "a\n\n\nb\tc\n" ↦ list<b8>
+    assert as_text(cat_bytes(["-b", "-s", "-E", "-T"], raw)) ≡ "     1\ta$\n$\n     2\tb^Ic$\n"
+}
+
+test "renders nonprinting bytes with -A" {
+    mut list<u8> raw ← [1 ↦ u8 ⊥ 0, 9 ↦ u8 ⊥ 0, 127 ↦ u8 ⊥ 0, 128 ↦ u8 ⊥ 0, 255 ↦ u8 ⊥ 0, 10 ↦ u8 ⊥ 0]
+    assert as_text(cat_bytes(["-A"], raw ↦ list<b8>)) ≡ "^A^I^?M-^@M-^?$\n"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "cat (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+     1	a$
+$
+     2	b^Ic$

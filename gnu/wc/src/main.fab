@@ -1,0 +1,7 @@
+import from "norma:process"
+import from "./lib" let { run }
+
+main args args {
+    let int code ← run(args)
+    process.exit_process(code)
+}
