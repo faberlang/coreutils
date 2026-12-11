@@ -51,6 +51,45 @@ fn is_sole_flag(list<string> args, string flag) → bool {
     return first ≡ flag
 }
 
+@ public
+fn emit_terminated(string text, bool zero_term) → bool {
+    mut list<u8> bytes ↤ (text ↦ list<b8>)
+    if zero_term {
+        bytes.append(0 ↦ u8 ⊥ 0)
+    } else {
+        bytes.append(10 ↦ u8 ⊥ 0)
+    }
+    do {
+        console.write_bytes(bytes ↦ list<b8>)
+    }
+    catch err {
+        return false
+    }
+    return true
+}
+
+@ public
+fn fail_error(string prog, string message) → int {
+    do {
+        console.warn_line(format_error(prog, message))
+    }
+    catch err {
+        return 1
+    }
+    return 1
+}
+
+@ public
+fn print_info(string text) → int {
+    do {
+        console.print(text)
+    }
+    catch err {
+        return 1
+    }
+    return 0
+}
+
 main {
     console.print(format_version("common"))
     console.print(format_target_error("cat", "missing.txt", "No such file or directory"))

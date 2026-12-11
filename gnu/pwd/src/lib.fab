@@ -1,0 +1,188 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{pwd} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Print physical working directory (\texttt{-P}, \texttt{--physical}) & POSIX.1-2024 & Supported \\
+Print logical \texttt{\$PWD} when valid (\texttt{-L}, \texttt{--logical}) & POSIX.1-2024 & Supported \\
+Last of \texttt{-L}/\texttt{-P} wins; default \texttt{-L} & POSIX.1-2024 & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options or I/O failure.
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+import from "common:cli" let { fail_error, format_version, print_info }
+
+class PwdOpts {
+    mut bool logical
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: pwd [OPTION]...\nPrint the full filename of the current working directory.\n\n  -L, --logical   use PWD from environment, even if it contains symlinks\n  -P, --physical  avoid all symlinks\n      --help      display this help and exit\n      --version   output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("pwd")
+}
+
+@ public
+fn is_valid_logical_pwd(string path) → bool {
+    if ¬path.starts_with("/") {
+        return false
+    }
+    let list<u8> bytes ↤ (path ↦ list<b8>)
+    let int n ← bytes.length()
+    mut int i ← 0
+    while i ≺ n {
+        while i ≺ n and bytes[i] ≡ 47 {
+            i ← i + 1
+        }
+        let int start ← i
+        while i ≺ n and bytes[i] ≢ 47 {
+            i ← i + 1
+        }
+        let int len ← i - start
+        if len ≡ 1 and bytes[start] ≡ 46 {
+            return false
+        }
+        if len ≡ 2 and bytes[start] ≡ 46 and bytes[start + 1] ≡ 46 {
+            return false
+        }
+    }
+    return true
+}
+
+fn parse_short_flags(mut PwdOpts opts, string arg) {
+    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 76 {
+            opts.logical ← true
+        } elif ch ≡ 80 {
+            opts.logical ← false
+        } else {
+            opts.error ← "invalid option in '§'"(arg)
+            break
+        }
+        k ← k + 1
+    }
+}
+
+fn parse_long_flag(mut PwdOpts opts, string arg) {
+    if arg ≡ "--help" {
+        opts.show_help ← true
+    } elif arg ≡ "--version" {
+        opts.show_version ← true
+    } elif arg ≡ "--logical" {
+        opts.logical ← true
+    } elif arg ≡ "--physical" {
+        opts.logical ← false
+    } else {
+        opts.error ← "unrecognized option '§'"(arg)
+    }
+}
+
+fn parse_args(list<string> args) → PwdOpts {
+    mut PwdOpts opts ← PwdOpts {
+        logical ← true,
+        show_help ← false,
+        show_version ← false,
+        error ← ""
+    }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+            i ← i + 1
+        } elif arg ≡ "--" {
+            end_opts ← true
+            i ← i + 1
+        } elif arg.starts_with("--") {
+            parse_long_flag(mut opts, arg)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+            i ← i + 1
+        } else {
+            parse_short_flags(mut opts, arg)
+            if opts.error ≢ "" {
+                break
+            }
+            i ← i + 1
+        }
+    }
+    return opts
+}
+
+@ public
+fn run(list<string> args) → int {
+    let PwdOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("pwd", opts.error)
+    }
+    mut string out ← process.cwd()
+    if opts.logical {
+        let string ∪ none env_pwd ← process.read_env("PWD")
+        if env_pwd ≢ null and is_valid_logical_pwd(env_pwd) {
+            out ← env_pwd
+        }
+    }
+    return print_info(out)
+}
+
+main {
+    console.print("valid_abs=§"(is_valid_logical_pwd("/usr/local/bin")))
+    console.print("valid_dotdot=§"(is_valid_logical_pwd("/usr/../bin")))
+    console.print("valid_rel=§"(is_valid_logical_pwd("usr/bin")))
+}
+
++++ faber test
+import from "./lib" let { is_valid_logical_pwd, help_text, version_text }
+
+test "accepts normalized absolute logical PWD paths" {
+    assert is_valid_logical_pwd("/")
+    assert is_valid_logical_pwd("/usr/local/bin")
+    assert is_valid_logical_pwd("/a/.hidden/b..c")
+}
+
+test "rejects relative or dot-segment PWD paths" {
+    assert ¬is_valid_logical_pwd("")
+    assert ¬is_valid_logical_pwd("relative/path")
+    assert ¬is_valid_logical_pwd("/a/./b")
+    assert ¬is_valid_logical_pwd("/a/../b")
+    assert ¬is_valid_logical_pwd("/a/.")
+    assert ¬is_valid_logical_pwd("/a/..")
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "pwd (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+valid_abs=true
+valid_dotdot=false
+valid_rel=false

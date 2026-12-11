@@ -1,0 +1,199 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{dirname} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Strip last non-slash component and trailing slashes & POSIX.1-2024 & Supported \\
+Multiple \texttt{NAME} operands & GNU 9.x & Supported \\
+\texttt{-z}, \texttt{--zero} NUL-terminated output & GNU 9.x & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options, missing operand, or I/O failure.
+
++++ faber
+import from "norma:console"
+import from "common:cli" let { emit_terminated, fail_error, format_version, print_info }
+
+class DirnameOpts {
+    mut bool zero_term
+    mut list<string> operands
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: dirname [OPTION] NAME...\nOutput each NAME with its last non-slash component and trailing slashes\nremoved; if NAME contains no /'s, output '.' (meaning the current directory).\n\n  -z, --zero     end each output line with NUL, not newline\n      --help     display this help and exit\n      --version  output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("dirname")
+}
+
+fn trim_trailing_slashes(list<u8> bytes, int end) → int {
+    mut int pos ← end
+    while pos ≻ 0 and bytes[pos - 1] ≡ 47 {
+        pos ← pos - 1
+    }
+    return pos
+}
+
+fn slice_prefix(list<u8> bytes, int end) → string {
+    mut list<u8> out ← []
+    mut int i ← 0
+    while i ≺ end {
+        out.append(bytes[i])
+        i ← i + 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ "."
+}
+
+@ public
+fn dirname_one(string path) → string {
+    if path.length() ≡ 0 {
+        return "."
+    }
+    let list<u8> bytes ↤ (path ↦ list<b8>)
+    mut int end ← trim_trailing_slashes(bytes, bytes.length())
+    if end ≡ 0 {
+        return "/"
+    }
+    while end ≻ 0 and bytes[end - 1] ≢ 47 {
+        end ← end - 1
+    }
+    if end ≡ 0 {
+        return "."
+    }
+    end ← trim_trailing_slashes(bytes, end)
+    if end ≡ 0 {
+        return "/"
+    }
+    return slice_prefix(bytes, end)
+}
+
+fn parse_short_flags(mut DirnameOpts opts, string arg) {
+    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        if bytes[k] ≡ 122 {
+            opts.zero_term ← true
+        } else {
+            opts.error ← "invalid option in '§'"(arg)
+            break
+        }
+        k ← k + 1
+    }
+}
+
+fn parse_long_flag(mut DirnameOpts opts, string arg) {
+    if arg ≡ "--help" {
+        opts.show_help ← true
+    } elif arg ≡ "--version" {
+        opts.show_version ← true
+    } elif arg ≡ "--zero" {
+        opts.zero_term ← true
+    } else {
+        opts.error ← "unrecognized option '§'"(arg)
+    }
+}
+
+fn parse_args(list<string> args) → DirnameOpts {
+    mut DirnameOpts opts ← DirnameOpts {
+        zero_term ← false,
+        operands ← [],
+        show_help ← false,
+        show_version ← false,
+        error ← ""
+    }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+            opts.operands.append(arg)
+        } elif arg ≡ "--" {
+            end_opts ← true
+        } elif arg.starts_with("--") {
+            parse_long_flag(mut opts, arg)
+            if opts.show_help or opts.show_version or opts.error ≢ "" {
+                break
+            }
+        } else {
+            parse_short_flags(mut opts, arg)
+            if opts.error ≢ "" {
+                break
+            }
+        }
+        i ← i + 1
+    }
+    return opts
+}
+
+@ public
+fn run(list<string> args) → int {
+    let DirnameOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("dirname", opts.error)
+    }
+    if opts.operands.length() ≡ 0 {
+        return fail_error("dirname", "missing operand")
+    }
+    mut int j ← 0
+    while j ≺ opts.operands.length() {
+        if ¬emit_terminated(dirname_one(opts.operands[j]), opts.zero_term) {
+            return 1
+        }
+        j ← j + 1
+    }
+    return 0
+}
+
+main {
+    console.print(dirname_one("/usr/bin/"))
+    console.print(dirname_one("stdio.h"))
+    console.print(dirname_one("a///b/"))
+}
+
++++ faber test
+import from "./lib" let { dirname_one, help_text, version_text }
+
+test "extracts parent directory with trailing slash normalization" {
+    assert dirname_one("/usr/bin/") ≡ "/usr"
+    assert dirname_one("/usr/bin/sort") ≡ "/usr/bin"
+    assert dirname_one("a///b/") ≡ "a"
+}
+
+test "handles root, bare filenames, and empty strings" {
+    assert dirname_one("/") ≡ "/"
+    assert dirname_one("///") ≡ "/"
+    assert dirname_one("/a") ≡ "/"
+    assert dirname_one("/a/") ≡ "/"
+    assert dirname_one("stdio.h") ≡ "."
+    assert dirname_one("") ≡ "."
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "dirname (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+/usr
+.
+a

@@ -1,0 +1,256 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{basename} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Strip directory prefix and trailing slashes & POSIX.1-2024 & Supported \\
+Optional second-operand \texttt{SUFFIX} removal & POSIX.1-2024 & Supported \\
+\texttt{-a}, \texttt{--multiple} support multiple operands & GNU 9.x & Supported \\
+\texttt{-s SUFFIX}, \texttt{--suffix=SUFFIX} (implies \texttt{-a}) & GNU 9.x & Supported \\
+\texttt{-z}, \texttt{--zero} NUL-terminated output & GNU 9.x & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options, operand-count errors, or I/O failure.
+
++++ faber
+import from "norma:console"
+import from "common:cli" let { emit_terminated, fail_error, format_version, print_info }
+
+class BasenameOpts {
+    mut bool multiple
+    mut bool zero_term
+    mut string suffix
+    mut list<string> operands
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: basename NAME [SUFFIX]\n  or:  basename OPTION... NAME...\nPrint NAME with any leading directory components removed.\nIf specified, also remove a trailing SUFFIX.\n\n  -a, --multiple       support multiple arguments and treat each as a NAME\n  -s, --suffix=SUFFIX  remove a trailing SUFFIX; implies -a\n  -z, --zero           end each output line with NUL, not newline\n      --help           display this help and exit\n      --version        output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("basename")
+}
+
+fn slice_bytes_text(list<u8> bytes, int start, int end) → string {
+    mut list<u8> out ← []
+    mut int i ← start
+    while i ≺ end {
+        out.append(bytes[i])
+        i ← i + 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn strip_suffix(string name, string suffix) → string {
+    if suffix.length() ≡ 0 or ¬name.ends_with(suffix) {
+        return name
+    }
+    let list<u8> name_bytes ↤ (name ↦ list<b8>)
+    let list<u8> suf_bytes ↤ (suffix ↦ list<b8>)
+    if name_bytes.length() ≼ suf_bytes.length() {
+        return name
+    }
+    return slice_bytes_text(name_bytes, 0, name_bytes.length() - suf_bytes.length())
+}
+
+@ public
+fn basename_one(string path, string suffix) → string {
+    if path.length() ≡ 0 {
+        return ""
+    }
+    let list<u8> bytes ↤ (path ↦ list<b8>)
+    mut int end ← bytes.length()
+    while end ≻ 0 and bytes[end - 1] ≡ 47 {
+        end ← end - 1
+    }
+    if end ≡ 0 {
+        return "/"
+    }
+    mut int start ← end
+    while start ≻ 0 and bytes[start - 1] ≢ 47 {
+        start ← start - 1
+    }
+    return strip_suffix(slice_bytes_text(bytes, start, end), suffix)
+}
+
+fn parse_short_flags(mut BasenameOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 97 {
+            opts.multiple ← true
+            k ← k + 1
+        } elif ch ≡ 122 {
+            opts.zero_term ← true
+            k ← k + 1
+        } elif ch ≡ 115 {
+            opts.multiple ← true
+            if k + 1 ≺ bytes.length() {
+                opts.suffix ← slice_bytes_text(bytes, k + 1, bytes.length())
+                return idx + 1
+            }
+            if idx + 1 ≺ args.length() {
+                opts.suffix ← args[idx + 1]
+                return idx + 2
+            }
+            opts.error ← "option requires an argument -- 's'"
+            return args.length()
+        } else {
+            opts.error ← "invalid option in '§'"(arg)
+            return args.length()
+        }
+    }
+    return idx + 1
+}
+
+fn parse_long_flag(mut BasenameOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    if arg ≡ "--help" {
+        opts.show_help ← true
+        return args.length()
+    }
+    if arg ≡ "--version" {
+        opts.show_version ← true
+        return args.length()
+    }
+    if arg ≡ "--multiple" {
+        opts.multiple ← true
+        return idx + 1
+    }
+    if arg ≡ "--zero" {
+        opts.zero_term ← true
+        return idx + 1
+    }
+    if arg.starts_with("--suffix=") {
+        opts.multiple ← true
+        opts.suffix ← arg[9 ‥ arg.length()]
+        return idx + 1
+    }
+    if arg ≡ "--suffix" {
+        if idx + 1 ≽ args.length() {
+            opts.error ← "option '--suffix' requires an argument"
+            return args.length()
+        }
+        opts.multiple ← true
+        opts.suffix ← args[idx + 1]
+        return idx + 2
+    }
+    opts.error ← "unrecognized option '§'"(arg)
+    return args.length()
+}
+
+fn parse_args(list<string> args) → BasenameOpts {
+    mut BasenameOpts opts ← BasenameOpts {
+        multiple ← false,
+        zero_term ← false,
+        suffix ← "",
+        operands ← [],
+        show_help ← false,
+        show_version ← false,
+        error ← ""
+    }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+            opts.operands.append(arg)
+            i ← i + 1
+        } elif arg ≡ "--" {
+            end_opts ← true
+            i ← i + 1
+        } elif arg.starts_with("--") {
+            i ← parse_long_flag(mut opts, args, i)
+        } else {
+            i ← parse_short_flags(mut opts, args, i)
+        }
+    }
+    return opts
+}
+
+@ public
+fn run(list<string> args) → int {
+    let BasenameOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("basename", opts.error)
+    }
+    if opts.operands.length() ≡ 0 {
+        return fail_error("basename", "missing operand")
+    }
+    if ¬opts.multiple {
+        if opts.operands.length() ≻ 2 {
+            return fail_error("basename", "extra operand '§'"(opts.operands[2]))
+        }
+        let string suf ← when opts.operands.length() ≡ 2 then opts.operands[1] else ""
+        if ¬emit_terminated(basename_one(opts.operands[0], suf), opts.zero_term) {
+            return 1
+        }
+        return 0
+    }
+    mut int j ← 0
+    while j ≺ opts.operands.length() {
+        if ¬emit_terminated(basename_one(opts.operands[j], opts.suffix), opts.zero_term) {
+            return 1
+        }
+        j ← j + 1
+    }
+    return 0
+}
+
+main {
+    console.print(basename_one("/usr/bin/sort", ""))
+    console.print(basename_one("include/stdio.h", ".h"))
+    console.print(basename_one("///", ""))
+}
+
++++ faber test
+import from "./lib" let { basename_one, help_text, version_text }
+
+test "strips directory prefix and trailing slashes" {
+    assert basename_one("/usr/bin/sort", "") ≡ "sort"
+    assert basename_one("/usr/bin/sort///", "") ≡ "sort"
+    assert basename_one("foo", "") ≡ "foo"
+}
+
+test "handles root and empty paths" {
+    assert basename_one("/", "") ≡ "/"
+    assert basename_one("///", "") ≡ "/"
+    assert basename_one("", "") ≡ ""
+}
+
+test "strips suffix only when shorter than basename" {
+    assert basename_one("include/stdio.h", ".h") ≡ "stdio"
+    assert basename_one(".txt", ".txt") ≡ ".txt"
+    assert basename_one("file.tar.gz", ".gz") ≡ "file.tar"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "basename (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+sort
+stdio
+/

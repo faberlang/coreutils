@@ -42,19 +42,20 @@ faber corpus --library-home . --target rust gnu/true/src/lib.fab
 
 | Utility | Wave | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| `common` | Foundation | Scaffolded | Shared CLI option helpers & error formatting |
-| `true` | 1A | Scaffolded | `--help`, `--version`, exit `0` |
-| `false` | 1A | Scaffolded | `--help`, `--version`, exit `1` |
-| `echo` | 1A | Planned | `-n`, `-e`, `-E`, escape sequences |
-| `basename` | 1B | Planned | `-a`, `-s`, `-z`, POSIX path rules |
-| `dirname` | 1B | Planned | `-z`, POSIX path rules |
-| `seq` | 1B | Planned | `-s`, `-w`, `-f`, numeric ranges |
-| `cat` | 1C | Planned | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
-| `wc` | 1C | Planned | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
-| `head` | 1C | Planned | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |
-| `tail` | 1C | Planned | `-n`, `-c`, `+N` offsets (`-f` tracked in `NORMA_GAPS.md`) |
-| `tee` | 1C | Planned | `-a`, `-i`, multi-output fanout |
-| `yes` | 1C | Planned | Infinite output, `SIGPIPE`/`EPIPE` handling |
+| `common` | Foundation | Implemented | Shared CLI option helpers & error formatting |
+| `gnu/true` | 1A | Implemented | `--help`, `--version`, exit `0` |
+| `gnu/false` | 1A | Implemented | `--help`, `--version`, exit `1` |
+| `gnu/echo` | 1A | Implemented | `-n`, `-e`, `-E`, escape sequences (`\c`, `\0NNN`, `\xHH`) |
+| `gnu/basename` | 1B | Implemented | `-a`, `-s`, `-z`, POSIX path rules |
+| `gnu/dirname` | 1B | Implemented | `-z`, multiple operands, POSIX path rules |
+| `gnu/pwd` | 1B | Implemented | `-L`, `-P`, logical/physical cwd |
+| `gnu/seq` | 1B | Planned | `-s`, `-w`, `-f`, numeric ranges |
+| `gnu/cat` | 1C | Planned | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
+| `gnu/wc` | 1C | Planned | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
+| `gnu/head` | 1C | Planned | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |
+| `gnu/tail` | 1C | Planned | `-n`, `-c`, `+N` offsets (`-f` tracked in `NORMA_GAPS.md`) |
+| `gnu/tee` | 1C | Planned | `-a`, `-i`, multi-output fanout |
+| `gnu/yes` | 1C | Planned | Infinite output, `SIGPIPE`/`EPIPE` handling |
 
 ## License
 

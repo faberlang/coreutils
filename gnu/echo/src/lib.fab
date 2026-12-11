@@ -1,0 +1,293 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{echo} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Join operands with single spaces + trailing newline & POSIX.1-2024 & Supported \\
+\texttt{-n} suppress trailing newline & GNU 9.x & Supported \\
+\texttt{-e} interpret backslash escapes (\texttt{\textbackslash a \textbackslash b \textbackslash c \textbackslash e \textbackslash f \textbackslash n \textbackslash r \textbackslash t \textbackslash v \textbackslash\textbackslash{} \textbackslash 0NNN \textbackslash xHH}) & GNU 9.x & Supported \\
+\texttt{-E} disable backslash escapes (default) & GNU 9.x & Supported \\
+Combined short flags (\texttt{-ne}, \texttt{-en}, \texttt{-nE}) & GNU 9.x & Supported \\
+\texttt{--help} / \texttt{--version} (sole arg, outside \texttt{POSIXLY\_CORRECT}) & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} if writing to \texttt{stdout} fails.
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+import from "common:cli" let { format_version, is_sole_flag, print_info }
+
+class EchoFlags {
+    mut bool no_newline
+    mut bool escapes
+    mut int start_idx
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: echo [SHORT-OPTION]... [STRING]...\n  or:  echo LONG-OPTION\nEcho the STRING(s) to standard output.\n\n  -n             do not output the trailing newline\n  -e             enable interpretation of backslash escapes\n  -E             disable interpretation of backslash escapes (default)\n      --help        display this help and exit\n      --version     output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("echo")
+}
+
+fn is_echo_flag(string arg) → bool {
+    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    if bytes.length() ≺ 2 or bytes[0] ≢ 45 {
+        return false
+    }
+    mut int i ← 1
+    while i ≺ bytes.length() {
+        let u8 ch ← bytes[i]
+        if ch ≢ 110 and ch ≢ 101 and ch ≢ 69 {
+            return false
+        }
+        i ← i + 1
+    }
+    return true
+}
+
+fn parse_flags(list<string> args) → EchoFlags {
+    mut EchoFlags flags ← EchoFlags { no_newline ← false, escapes ← false, start_idx ← 0 }
+    while flags.start_idx ≺ args.length() {
+        let string arg ← args[flags.start_idx]
+        if ¬is_echo_flag(arg) {
+            break
+        }
+        apply_flag_token(mut flags, arg)
+        flags.start_idx ← flags.start_idx + 1
+    }
+    return flags
+}
+
+fn apply_flag_token(mut EchoFlags flags, string arg) {
+    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 110 {
+            flags.no_newline ← true
+        } elif ch ≡ 101 {
+            flags.escapes ← true
+        } elif ch ≡ 69 {
+            flags.escapes ← false
+        }
+        k ← k + 1
+    }
+}
+
+fn hex_value(u8 ch) → int {
+    if ch ≽ 48 and ch ≼ 57 {
+        return (ch ↦ int) - 48
+    }
+    if ch ≽ 65 and ch ≼ 70 {
+        return (ch ↦ int) - 55
+    }
+    if ch ≽ 97 and ch ≼ 102 {
+        return (ch ↦ int) - 87
+    }
+    return -1
+}
+
+fn oct_value(u8 ch) → int {
+    if ch ≽ 48 and ch ≼ 55 {
+        return (ch ↦ int) - 48
+    }
+    return -1
+}
+
+fn simple_escape(u8 code) → int {
+    switch code {
+        case 92 { return 92 }
+        case 97 { return 7 }
+        case 98 { return 8 }
+        case 101 { return 27 }
+        case 102 { return 12 }
+        case 110 { return 10 }
+        case 114 { return 13 }
+        case 116 { return 9 }
+        case 118 { return 11 }
+        default { return -1 }
+    }
+}
+
+fn decode_octal(mut list<u8> out, list<u8> bytes, int start) → int {
+    mut int val ← 0
+    mut int count ← 0
+    mut int j ← start
+    while j ≺ bytes.length() and count ≺ 3 {
+        let int d ← oct_value(bytes[j])
+        if d ≺ 0 {
+            break
+        }
+        val ← val * 8 + d
+        j ← j + 1
+        count ← count + 1
+    }
+    out.append((val % 256) ↦ u8 ⊥ 0)
+    return j
+}
+
+fn decode_hex(mut list<u8> out, list<u8> bytes, int start) → int {
+    if start ≽ bytes.length() {
+        out.append(92 ↦ u8 ⊥ 0)
+        out.append(120 ↦ u8 ⊥ 0)
+        return start
+    }
+    let int h1 ← hex_value(bytes[start])
+    if h1 ≺ 0 {
+        out.append(92 ↦ u8 ⊥ 0)
+        out.append(120 ↦ u8 ⊥ 0)
+        return start
+    }
+    mut int val ← h1
+    mut int j ← start + 1
+    if j ≺ bytes.length() {
+        let int h2 ← hex_value(bytes[j])
+        if h2 ≽ 0 {
+            val ← val * 16 + h2
+            j ← j + 1
+        }
+    }
+    out.append(val ↦ u8 ⊥ 0)
+    return j
+}
+
+fn decode_escape(mut list<u8> out, list<u8> bytes, int pos) → int {
+    let u8 next ← bytes[pos + 1]
+    if next ≡ 99 {
+        return -1
+    }
+    let int mapped ← simple_escape(next)
+    if mapped ≽ 0 {
+        out.append(mapped ↦ u8 ⊥ 0)
+        return pos + 2
+    }
+    if next ≡ 48 {
+        return decode_octal(mut out, bytes, pos + 2)
+    }
+    if next ≡ 120 {
+        return decode_hex(mut out, bytes, pos + 2)
+    }
+    out.append(92 ↦ u8 ⊥ 0)
+    out.append(next)
+    return pos + 2
+}
+
+fn append_escaped(mut list<u8> out, string text) → bool {
+    let list<u8> bytes ↤ (text ↦ list<b8>)
+    mut int i ← 0
+    while i ≺ bytes.length() {
+        if bytes[i] ≡ 92 and i + 1 ≺ bytes.length() {
+            let int next_pos ← decode_escape(mut out, bytes, i)
+            if next_pos ≺ 0 {
+                return true
+            }
+            i ← next_pos
+        } else {
+            out.append(bytes[i])
+            i ← i + 1
+        }
+    }
+    return false
+}
+
+@ public
+fn echo_bytes(list<string> args) → list<b8> {
+    let EchoFlags flags ← parse_flags(args)
+    mut list<u8> out ← []
+    mut bool stopped ← false
+    mut int idx ← flags.start_idx
+    while idx ≺ args.length() {
+        if idx ≻ flags.start_idx {
+            out.append(32 ↦ u8 ⊥ 0)
+        }
+        if flags.escapes {
+            if append_escaped(mut out, args[idx]) {
+                stopped ← true
+                break
+            }
+        } else {
+            let list<u8> raw ↤ (args[idx] ↦ list<b8>)
+            out.extend(raw)
+        }
+        idx ← idx + 1
+    }
+    if ¬flags.no_newline and ¬stopped {
+        out.append(10 ↦ u8 ⊥ 0)
+    }
+    return out ↦ list<b8>
+}
+
+@ public
+fn run(list<string> args) → int {
+    let bool posix ← process.read_env("POSIXLY_CORRECT") ≢ null
+    if ¬posix and is_sole_flag(args, "--help") {
+        return print_info(help_text())
+    }
+    if ¬posix and is_sole_flag(args, "--version") {
+        return print_info(version_text())
+    }
+    do {
+        console.write_bytes(echo_bytes(args))
+    }
+    catch err {
+        return 1
+    }
+    return 0
+}
+
+main {
+    let list<string> sample ← ["-e", "hello", "world\\t1"]
+    let string rendered ← echo_bytes(sample) ↦ string ⊥ ""
+    console.write_partial(rendered)
+}
+
++++ faber test
+import from "./lib" let { echo_bytes, help_text, version_text }
+
+fn as_text(list<b8> bs) → string {
+    return bs ↦ string ⊥ ""
+}
+
+test "joins arguments with spaces and trailing newline" {
+    let list<string> args ← ["hello", "world"]
+    assert as_text(echo_bytes(args)) ≡ "hello world\n"
+}
+
+test "suppresses newline with -n" {
+    let list<string> args ← ["-n", "hi"]
+    assert as_text(echo_bytes(args)) ≡ "hi"
+}
+
+test "interprets escapes with -e and stops at \\c" {
+    let list<string> args ← ["-e", "a\\tb\\nc\\x41\\0101\\cdropped", "more"]
+    assert as_text(echo_bytes(args)) ≡ "a\tb\ncAA"
+}
+
+test "treats unknown flags and -- literally" {
+    let list<string> a ← ["-x", "foo"]
+    let list<string> b ← ["--", "bar"]
+    assert as_text(echo_bytes(a)) ≡ "-x foo\n"
+    assert as_text(echo_bytes(b)) ≡ "-- bar\n"
+}
+
+test "supports -E override and help/version metadata" {
+    let list<string> args ← ["-e", "-E", "a\\nb"]
+    assert as_text(echo_bytes(args)) ≡ "a\\nb\n"
+    assert help_text() ≢ ""
+    assert version_text() ≡ "echo (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+hello world	1
