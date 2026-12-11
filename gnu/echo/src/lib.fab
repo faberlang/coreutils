@@ -42,7 +42,7 @@ fn version_text() → string {
 }
 
 fn is_echo_flag(string arg) → bool {
-    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    let list<u8> bytes ↤ arg ↦ list<b8>
     if bytes.length() ≺ 2 or bytes[0] ≢ 45 {
         return false
     }
@@ -61,7 +61,7 @@ fn parse_flags(list<string> args) → EchoFlags {
     mut EchoFlags flags ← EchoFlags { no_newline ← false, escapes ← false, start_idx ← 0 }
     while flags.start_idx ≺ args.length() {
         let string arg ← args[flags.start_idx]
-        if ¬is_echo_flag(arg) {
+        if ¬ is_echo_flag(arg) {
             break
         }
         apply_flag_token(mut flags, arg)
@@ -70,16 +70,18 @@ fn parse_flags(list<string> args) → EchoFlags {
     return flags
 }
 
-fn apply_flag_token(mut EchoFlags flags, string arg) {
-    let list<u8> bytes ↤ (arg ↦ list<b8>)
+fn apply_flag_token(mut EchoFlags flags, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
     mut int k ← 1
     while k ≺ bytes.length() {
         let u8 ch ← bytes[k]
         if ch ≡ 110 {
             flags.no_newline ← true
-        } elif ch ≡ 101 {
+        }
+        elif ch ≡ 101 {
             flags.escapes ← true
-        } elif ch ≡ 69 {
+        }
+        elif ch ≡ 69 {
             flags.escapes ← false
         }
         k ← k + 1
@@ -108,16 +110,36 @@ fn oct_value(u8 ch) → int {
 
 fn simple_escape(u8 code) → int {
     switch code {
-        case 92 { return 92 }
-        case 97 { return 7 }
-        case 98 { return 8 }
-        case 101 { return 27 }
-        case 102 { return 12 }
-        case 110 { return 10 }
-        case 114 { return 13 }
-        case 116 { return 9 }
-        case 118 { return 11 }
-        default { return -1 }
+        case 92 {
+            return 92
+        }
+        case 97 {
+            return 7
+        }
+        case 98 {
+            return 8
+        }
+        case 101 {
+            return 27
+        }
+        case 102 {
+            return 12
+        }
+        case 110 {
+            return 10
+        }
+        case 114 {
+            return 13
+        }
+        case 116 {
+            return 9
+        }
+        case 118 {
+            return 11
+        }
+        default {
+            return -1
+        }
     }
 }
 
@@ -134,7 +156,7 @@ fn decode_octal(mut list<u8> out, list<u8> bytes, int start) → int {
         j ← j + 1
         count ← count + 1
     }
-    out.append((val % 256) ↦ u8 ⊥ 0)
+    out.append(val % 256 ↦ u8 ⊥ 0)
     return j
 }
 
@@ -185,7 +207,7 @@ fn decode_escape(mut list<u8> out, list<u8> bytes, int pos) → int {
 }
 
 fn append_escaped(mut list<u8> out, string text) → bool {
-    let list<u8> bytes ↤ (text ↦ list<b8>)
+    let list<u8> bytes ↤ text ↦ list<b8>
     mut int i ← 0
     while i ≺ bytes.length() {
         if bytes[i] ≡ 92 and i + 1 ≺ bytes.length() {
@@ -194,7 +216,8 @@ fn append_escaped(mut list<u8> out, string text) → bool {
                 return true
             }
             i ← next_pos
-        } else {
+        }
+        else {
             out.append(bytes[i])
             i ← i + 1
         }
@@ -217,13 +240,14 @@ fn echo_bytes(list<string> args) → list<b8> {
                 stopped ← true
                 break
             }
-        } else {
-            let list<u8> raw ↤ (args[idx] ↦ list<b8>)
+        }
+        else {
+            let list<u8> raw ↤ args[idx] ↦ list<b8>
             out.extend(raw)
         }
         idx ← idx + 1
     }
-    if ¬flags.no_newline and ¬stopped {
+    if ¬ flags.no_newline and ¬ stopped {
         out.append(10 ↦ u8 ⊥ 0)
     }
     return out ↦ list<b8>
@@ -232,10 +256,10 @@ fn echo_bytes(list<string> args) → list<b8> {
 @ public
 fn run(list<string> args) → int {
     let bool posix ← process.read_env("POSIXLY_CORRECT") ≢ null
-    if ¬posix and is_sole_flag(args, "--help") {
+    if ¬ posix and is_sole_flag(args, "--help") {
         return print_info(help_text())
     }
-    if ¬posix and is_sole_flag(args, "--version") {
+    if ¬ posix and is_sole_flag(args, "--version") {
         return print_info(version_text())
     }
     do {

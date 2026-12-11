@@ -53,10 +53,11 @@ fn is_sole_flag(list<string> args, string flag) → bool {
 
 @ public
 fn emit_terminated(string text, bool zero_term) → bool {
-    mut list<u8> bytes ↤ (text ↦ list<b8>)
+    mut list<u8> bytes ↤ text ↦ list<b8>
     if zero_term {
         bytes.append(0 ↦ u8 ⊥ 0)
-    } else {
+    }
+    else {
         bytes.append(10 ↦ u8 ⊥ 0)
     }
     do {

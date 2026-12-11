@@ -55,11 +55,11 @@ fn slice_bytes_text(list<u8> bytes, int start, int end) → string {
 }
 
 fn strip_suffix(string name, string suffix) → string {
-    if suffix.length() ≡ 0 or ¬name.ends_with(suffix) {
+    if suffix.length() ≡ 0 or ¬ name.ends_with(suffix) {
         return name
     }
-    let list<u8> name_bytes ↤ (name ↦ list<b8>)
-    let list<u8> suf_bytes ↤ (suffix ↦ list<b8>)
+    let list<u8> name_bytes ↤ name ↦ list<b8>
+    let list<u8> suf_bytes ↤ suffix ↦ list<b8>
     if name_bytes.length() ≼ suf_bytes.length() {
         return name
     }
@@ -71,7 +71,7 @@ fn basename_one(string path, string suffix) → string {
     if path.length() ≡ 0 {
         return ""
     }
-    let list<u8> bytes ↤ (path ↦ list<b8>)
+    let list<u8> bytes ↤ path ↦ list<b8>
     mut int end ← bytes.length()
     while end ≻ 0 and bytes[end - 1] ≡ 47 {
         end ← end - 1
@@ -88,17 +88,19 @@ fn basename_one(string path, string suffix) → string {
 
 fn parse_short_flags(mut BasenameOpts opts, list<string> args, int idx) → int {
     let string arg ← args[idx]
-    let list<u8> bytes ↤ (arg ↦ list<b8>)
+    let list<u8> bytes ↤ arg ↦ list<b8>
     mut int k ← 1
     while k ≺ bytes.length() {
         let u8 ch ← bytes[k]
         if ch ≡ 97 {
             opts.multiple ← true
             k ← k + 1
-        } elif ch ≡ 122 {
+        }
+        elif ch ≡ 122 {
             opts.zero_term ← true
             k ← k + 1
-        } elif ch ≡ 115 {
+        }
+        elif ch ≡ 115 {
             opts.multiple ← true
             if k + 1 ≺ bytes.length() {
                 opts.suffix ← slice_bytes_text(bytes, k + 1, bytes.length())
@@ -110,7 +112,8 @@ fn parse_short_flags(mut BasenameOpts opts, list<string> args, int idx) → int 
             }
             opts.error ← "option requires an argument -- 's'"
             return args.length()
-        } else {
+        }
+        else {
             opts.error ← "invalid option in '§'"(arg)
             return args.length()
         }
@@ -155,28 +158,23 @@ fn parse_long_flag(mut BasenameOpts opts, list<string> args, int idx) → int {
 }
 
 fn parse_args(list<string> args) → BasenameOpts {
-    mut BasenameOpts opts ← BasenameOpts {
-        multiple ← false,
-        zero_term ← false,
-        suffix ← "",
-        operands ← [],
-        show_help ← false,
-        show_version ← false,
-        error ← ""
-    }
+    mut BasenameOpts opts ← BasenameOpts { multiple ← false, zero_term ← false, suffix ← "", operands ← [], show_help ← false, show_version ← false, error ← "" }
     mut bool end_opts ← false
     mut int i ← 0
     while i ≺ args.length() {
         let string arg ← args[i]
-        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
             opts.operands.append(arg)
             i ← i + 1
-        } elif arg ≡ "--" {
+        }
+        elif arg ≡ "--" {
             end_opts ← true
             i ← i + 1
-        } elif arg.starts_with("--") {
+        }
+        elif arg.starts_with("--") {
             i ← parse_long_flag(mut opts, args, i)
-        } else {
+        }
+        else {
             i ← parse_short_flags(mut opts, args, i)
         }
     }
@@ -198,19 +196,19 @@ fn run(list<string> args) → int {
     if opts.operands.length() ≡ 0 {
         return fail_error("basename", "missing operand")
     }
-    if ¬opts.multiple {
+    if ¬ opts.multiple {
         if opts.operands.length() ≻ 2 {
             return fail_error("basename", "extra operand '§'"(opts.operands[2]))
         }
         let string suf ← when opts.operands.length() ≡ 2 then opts.operands[1] else ""
-        if ¬emit_terminated(basename_one(opts.operands[0], suf), opts.zero_term) {
+        if ¬ emit_terminated(basename_one(opts.operands[0], suf), opts.zero_term) {
             return 1
         }
         return 0
     }
     mut int j ← 0
     while j ≺ opts.operands.length() {
-        if ¬emit_terminated(basename_one(opts.operands[j], opts.suffix), opts.zero_term) {
+        if ¬ emit_terminated(basename_one(opts.operands[j], opts.suffix), opts.zero_term) {
             return 1
         }
         j ← j + 1

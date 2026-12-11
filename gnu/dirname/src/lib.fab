@@ -63,7 +63,7 @@ fn dirname_one(string path) → string {
     if path.length() ≡ 0 {
         return "."
     }
-    let list<u8> bytes ↤ (path ↦ list<b8>)
+    let list<u8> bytes ↤ path ↦ list<b8>
     mut int end ← trim_trailing_slashes(bytes, bytes.length())
     if end ≡ 0 {
         return "/"
@@ -81,13 +81,14 @@ fn dirname_one(string path) → string {
     return slice_prefix(bytes, end)
 }
 
-fn parse_short_flags(mut DirnameOpts opts, string arg) {
-    let list<u8> bytes ↤ (arg ↦ list<b8>)
+fn parse_short_flags(mut DirnameOpts opts, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
     mut int k ← 1
     while k ≺ bytes.length() {
         if bytes[k] ≡ 122 {
             opts.zero_term ← true
-        } else {
+        }
+        else {
             opts.error ← "invalid option in '§'"(arg)
             break
         }
@@ -95,40 +96,40 @@ fn parse_short_flags(mut DirnameOpts opts, string arg) {
     }
 }
 
-fn parse_long_flag(mut DirnameOpts opts, string arg) {
+fn parse_long_flag(mut DirnameOpts opts, string arg) → void {
     if arg ≡ "--help" {
         opts.show_help ← true
-    } elif arg ≡ "--version" {
+    }
+    elif arg ≡ "--version" {
         opts.show_version ← true
-    } elif arg ≡ "--zero" {
+    }
+    elif arg ≡ "--zero" {
         opts.zero_term ← true
-    } else {
+    }
+    else {
         opts.error ← "unrecognized option '§'"(arg)
     }
 }
 
 fn parse_args(list<string> args) → DirnameOpts {
-    mut DirnameOpts opts ← DirnameOpts {
-        zero_term ← false,
-        operands ← [],
-        show_help ← false,
-        show_version ← false,
-        error ← ""
-    }
+    mut DirnameOpts opts ← DirnameOpts { zero_term ← false, operands ← [], show_help ← false, show_version ← false, error ← "" }
     mut bool end_opts ← false
     mut int i ← 0
     while i ≺ args.length() {
         let string arg ← args[i]
-        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
             opts.operands.append(arg)
-        } elif arg ≡ "--" {
+        }
+        elif arg ≡ "--" {
             end_opts ← true
-        } elif arg.starts_with("--") {
+        }
+        elif arg.starts_with("--") {
             parse_long_flag(mut opts, arg)
             if opts.show_help or opts.show_version or opts.error ≢ "" {
                 break
             }
-        } else {
+        }
+        else {
             parse_short_flags(mut opts, arg)
             if opts.error ≢ "" {
                 break
@@ -156,7 +157,7 @@ fn run(list<string> args) → int {
     }
     mut int j ← 0
     while j ≺ opts.operands.length() {
-        if ¬emit_terminated(dirname_one(opts.operands[j]), opts.zero_term) {
+        if ¬ emit_terminated(dirname_one(opts.operands[j]), opts.zero_term) {
             return 1
         }
         j ← j + 1

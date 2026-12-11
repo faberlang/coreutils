@@ -42,10 +42,10 @@ fn version_text() → string {
 
 @ public
 fn is_valid_logical_pwd(string path) → bool {
-    if ¬path.starts_with("/") {
+    if ¬ path.starts_with("/") {
         return false
     }
-    let list<u8> bytes ↤ (path ↦ list<b8>)
+    let list<u8> bytes ↤ path ↦ list<b8>
     let int n ← bytes.length()
     mut int i ← 0
     while i ≺ n {
@@ -67,16 +67,18 @@ fn is_valid_logical_pwd(string path) → bool {
     return true
 }
 
-fn parse_short_flags(mut PwdOpts opts, string arg) {
-    let list<u8> bytes ↤ (arg ↦ list<b8>)
+fn parse_short_flags(mut PwdOpts opts, string arg) → void {
+    let list<u8> bytes ↤ arg ↦ list<b8>
     mut int k ← 1
     while k ≺ bytes.length() {
         let u8 ch ← bytes[k]
         if ch ≡ 76 {
             opts.logical ← true
-        } elif ch ≡ 80 {
+        }
+        elif ch ≡ 80 {
             opts.logical ← false
-        } else {
+        }
+        else {
             opts.error ← "invalid option in '§'"(arg)
             break
         }
@@ -84,43 +86,45 @@ fn parse_short_flags(mut PwdOpts opts, string arg) {
     }
 }
 
-fn parse_long_flag(mut PwdOpts opts, string arg) {
+fn parse_long_flag(mut PwdOpts opts, string arg) → void {
     if arg ≡ "--help" {
         opts.show_help ← true
-    } elif arg ≡ "--version" {
+    }
+    elif arg ≡ "--version" {
         opts.show_version ← true
-    } elif arg ≡ "--logical" {
+    }
+    elif arg ≡ "--logical" {
         opts.logical ← true
-    } elif arg ≡ "--physical" {
+    }
+    elif arg ≡ "--physical" {
         opts.logical ← false
-    } else {
+    }
+    else {
         opts.error ← "unrecognized option '§'"(arg)
     }
 }
 
 fn parse_args(list<string> args) → PwdOpts {
-    mut PwdOpts opts ← PwdOpts {
-        logical ← true,
-        show_help ← false,
-        show_version ← false,
-        error ← ""
-    }
+    mut PwdOpts opts ← PwdOpts { logical ← true, show_help ← false, show_version ← false, error ← "" }
     mut bool end_opts ← false
     mut int i ← 0
     while i ≺ args.length() {
         let string arg ← args[i]
-        if end_opts or ¬arg.starts_with("-") or arg ≡ "-" {
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" {
             i ← i + 1
-        } elif arg ≡ "--" {
+        }
+        elif arg ≡ "--" {
             end_opts ← true
             i ← i + 1
-        } elif arg.starts_with("--") {
+        }
+        elif arg.starts_with("--") {
             parse_long_flag(mut opts, arg)
             if opts.show_help or opts.show_version or opts.error ≢ "" {
                 break
             }
             i ← i + 1
-        } else {
+        }
+        else {
             parse_short_flags(mut opts, arg)
             if opts.error ≢ "" {
                 break
