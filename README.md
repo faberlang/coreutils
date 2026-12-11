@@ -49,7 +49,7 @@ faber corpus --library-home . --target rust gnu/true/src/lib.fab
 | `gnu/basename` | 1B | Implemented | `-a`, `-s`, `-z`, POSIX path rules |
 | `gnu/dirname` | 1B | Implemented | `-z`, multiple operands, POSIX path rules |
 | `gnu/pwd` | 1B | Implemented | `-L`, `-P`, logical/physical cwd |
-| `gnu/seq` | 1B | Planned | `-s`, `-w`, `-f`, numeric ranges |
+| `gnu/seq` | 1B | Implemented | `-s`, `-w`, `-f`, numeric ranges |
 | `gnu/cat` | 1C | Planned | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
 | `gnu/wc` | 1C | Planned | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
 | `gnu/head` | 1C | Planned | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |

@@ -1,0 +1,1043 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{seq} targeting \textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+\texttt{seq LAST}, \texttt{FIRST LAST}, \texttt{FIRST INCREMENT LAST} & GNU 9.x & Supported \\
+Negative numeric operands (e.g. \texttt{-5}, \texttt{-0.5}) & GNU 9.x & Supported \\
+\texttt{-s STRING}, \texttt{--separator=STRING} (default \texttt{\textbackslash n}) & GNU 9.x & Supported \\
+\texttt{-w}, \texttt{--equal-width} zero-padded fixed width & GNU 9.x & Supported \\
+\texttt{-f FORMAT}, \texttt{--format=FORMAT} (\texttt{\%f/F/e/E/g/G}, flags, width, precision, \texttt{\%\%}) & GNU 9.x & Supported \\
+Fixed-point exact decimal stepping without float drift & GNU 9.x & Supported \\
+\texttt{--} end-of-options, \texttt{--help}, \texttt{--version} & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0} on success, or \texttt{1} on invalid options, operand errors, zero increment, invalid format strings, or I/O failure.
+
++++ faber
+import from "norma:console"
+import from "common:cli" let { fail_error, format_version, print_info }
+
+class SeqOpts {
+    mut string separator
+    mut bool has_format
+    mut string format_str
+    mut bool equal_width
+    mut list<string> operands
+    mut bool show_help
+    mut bool show_version
+    mut string error
+}
+
+class ParsedNum {
+    mut bool valid
+    mut f64 value
+    mut bool is_fixed
+    mut int precision
+    mut int int_width
+    mut bool exact_ok
+    mut int scaled_int
+}
+
+class FormatSpec {
+    mut bool valid
+    mut string error
+    mut string prefix
+    mut string suffix
+    mut bool flag_left
+    mut bool flag_plus
+    mut bool flag_space
+    mut bool flag_zero
+    mut bool flag_alt
+    mut int width
+    mut bool has_prec
+    mut int prec
+    mut u8 conv
+}
+
+class NumScan {
+    mut int pos
+    mut f64 int_part
+    mut f64 frac_part
+    mut f64 frac_scale
+    mut int int_digits
+    mut int frac_digits
+    mut int exact_acc
+    mut bool exact_ok
+}
+
+class ExpScan {
+    mut bool valid
+    mut bool has_exp
+    mut int exp_val
+    mut int pos
+}
+
+class SeqPlan {
+    mut bool valid
+    mut string error
+    mut string separator
+    mut bool has_format
+    mut bool equal_width
+    mut FormatSpec spec
+    mut ParsedNum first
+    mut ParsedNum inc
+    mut ParsedNum last
+}
+
+@ public
+fn help_text() → string {
+    return "Usage: seq [OPTION]... LAST\n  or:  seq [OPTION]... FIRST LAST\n  or:  seq [OPTION]... FIRST INCREMENT LAST\nPrint numbers from FIRST to LAST, in steps of INCREMENT.\n\n  -f, --format=FORMAT      use printf style floating-point FORMAT\n  -s, --separator=STRING   use STRING to separate numbers (default: \\n)\n  -w, --equal-width        equalize width by padding with leading zeroes\n      --help               display this help and exit\n      --version            output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("seq")
+}
+
+fn default_spec() → FormatSpec {
+    return FormatSpec { valid ← false, error ← "", prefix ← "", suffix ← "", flag_left ← false, flag_plus ← false, flag_space ← false, flag_zero ← false, flag_alt ← false, width ← 0, has_prec ← false, prec ← 6, conv ← 103 ↦ u8 ⊥ 0 }
+}
+
+fn empty_num() → ParsedNum {
+    return ParsedNum { valid ← false, value ← 0.0, is_fixed ← false, precision ← 0, int_width ← 1, exact_ok ← false, scaled_int ← 0 }
+}
+
+fn slice_bytes_text(list<u8> bytes, int start, int end) → string {
+    mut list<u8> out ← []
+    mut int i ← start
+    while i ≺ end {
+        out.append(bytes[i])
+        i ← i + 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn repeat_char(u8 ch, int count) → string {
+    if count ≼ 0 {
+        return ""
+    }
+    mut list<u8> out ← []
+    mut int i ← 0
+    while i ≺ count {
+        out.append(ch)
+        i ← i + 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn max_int(int a, int b) → int {
+    return when a ≽ b then a else b
+}
+
+fn pow10_int(int n) → int {
+    mut int r ← 1
+    mut int i ← 0
+    while i ≺ n {
+        r ← r * 10
+        i ← i + 1
+    }
+    return r
+}
+
+fn pow10_f64(int n) → f64 {
+    mut f64 r ← 1.0
+    if n ≽ 0 {
+        mut int i ← 0
+        while i ≺ n {
+            r ← r * 10.0
+            i ← i + 1
+        }
+    }
+    else {
+        mut int i ← 0
+        let int k ← -n
+        while i ≺ k {
+            r ← r / 10.0
+            i ← i + 1
+        }
+    }
+    return r
+}
+
+fn is_digit(u8 ch) → bool {
+    return ch ≽ 48 and ch ≼ 57
+}
+
+fn is_space(u8 ch) → bool {
+    return ch ≡ 32 or ch ≡ 9 or ch ≡ 10 or ch ≡ 13 or ch ≡ 11 or ch ≡ 12
+}
+
+fn is_negative_number(string arg) → bool {
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    if bytes.length() ≺ 2 or bytes[0] ≢ 45 {
+        return false
+    }
+    let u8 second ← bytes[1]
+    return is_digit(second) or second ≡ 46
+}
+
+fn parse_short_flags(mut SeqOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    let list<u8> bytes ↤ arg ↦ list<b8>
+    mut int k ← 1
+    while k ≺ bytes.length() {
+        let u8 ch ← bytes[k]
+        if ch ≡ 119 {
+            opts.equal_width ← true
+            k ← k + 1
+        }
+        elif ch ≡ 115 {
+            if k + 1 ≺ bytes.length() {
+                opts.separator ← slice_bytes_text(bytes, k + 1, bytes.length())
+                return idx + 1
+            }
+            if idx + 1 ≺ args.length() {
+                opts.separator ← args[idx + 1]
+                return idx + 2
+            }
+            opts.error ← "option requires an argument -- 's'"
+            return args.length()
+        }
+        elif ch ≡ 102 {
+            opts.has_format ← true
+            if k + 1 ≺ bytes.length() {
+                opts.format_str ← slice_bytes_text(bytes, k + 1, bytes.length())
+                return idx + 1
+            }
+            if idx + 1 ≺ args.length() {
+                opts.format_str ← args[idx + 1]
+                return idx + 2
+            }
+            opts.error ← "option requires an argument -- 'f'"
+            return args.length()
+        }
+        else {
+            opts.error ← "invalid option in '§'"(arg)
+            return args.length()
+        }
+    }
+    return idx + 1
+}
+
+fn parse_long_flag(mut SeqOpts opts, list<string> args, int idx) → int {
+    let string arg ← args[idx]
+    if arg ≡ "--help" {
+        opts.show_help ← true
+        return args.length()
+    }
+    if arg ≡ "--version" {
+        opts.show_version ← true
+        return args.length()
+    }
+    if arg ≡ "--equal-width" {
+        opts.equal_width ← true
+        return idx + 1
+    }
+    if arg.starts_with("--separator=") {
+        opts.separator ← arg[12 ‥ arg.length()]
+        return idx + 1
+    }
+    if arg ≡ "--separator" {
+        if idx + 1 ≽ args.length() {
+            opts.error ← "option '--separator' requires an argument"
+            return args.length()
+        }
+        opts.separator ← args[idx + 1]
+        return idx + 2
+    }
+    if arg.starts_with("--format=") {
+        opts.has_format ← true
+        opts.format_str ← arg[9 ‥ arg.length()]
+        return idx + 1
+    }
+    if arg ≡ "--format" {
+        if idx + 1 ≽ args.length() {
+            opts.error ← "option '--format' requires an argument"
+            return args.length()
+        }
+        opts.has_format ← true
+        opts.format_str ← args[idx + 1]
+        return idx + 2
+    }
+    opts.error ← "unrecognized option '§'"(arg)
+    return args.length()
+}
+
+fn parse_args(list<string> args) → SeqOpts {
+    mut SeqOpts opts ← SeqOpts { separator ← "\n", has_format ← false, format_str ← "", equal_width ← false, operands ← [], show_help ← false, show_version ← false, error ← "" }
+    mut bool end_opts ← false
+    mut int i ← 0
+    while i ≺ args.length() {
+        let string arg ← args[i]
+        if end_opts or ¬ arg.starts_with("-") or arg ≡ "-" or is_negative_number(arg) {
+            opts.operands.append(arg)
+            i ← i + 1
+        }
+        elif arg ≡ "--" {
+            end_opts ← true
+            i ← i + 1
+        }
+        elif arg.starts_with("--") {
+            i ← parse_long_flag(mut opts, args, i)
+        }
+        else {
+            i ← parse_short_flags(mut opts, args, i)
+        }
+    }
+    return opts
+}
+
+fn scan_mantissa(list<u8> bytes, int start) → NumScan {
+    mut NumScan sc ← NumScan { pos ← start, int_part ← 0.0, frac_part ← 0.0, frac_scale ← 1.0, int_digits ← 0, frac_digits ← 0, exact_acc ← 0, exact_ok ← true }
+    let int n ← bytes.length()
+    while sc.pos ≺ n and is_digit(bytes[sc.pos]) {
+        let int d ← (bytes[sc.pos] ↦ int) - 48
+        sc.int_part ← sc.int_part * 10.0 + (d ↦ f64)
+        if sc.exact_ok and sc.exact_acc ≼ 100000000000000 {
+            sc.exact_acc ← sc.exact_acc * 10 + d
+        }
+        else {
+            sc.exact_ok ← false
+        }
+        sc.int_digits ← sc.int_digits + 1
+        sc.pos ← sc.pos + 1
+    }
+    if sc.pos ≺ n and bytes[sc.pos] ≡ 46 {
+        sc.pos ← sc.pos + 1
+        while sc.pos ≺ n and is_digit(bytes[sc.pos]) {
+            let int d ← (bytes[sc.pos] ↦ int) - 48
+            sc.frac_scale ← sc.frac_scale * 10.0
+            sc.frac_part ← sc.frac_part * 10.0 + (d ↦ f64)
+            if sc.exact_ok and sc.exact_acc ≼ 100000000000000 and sc.frac_digits ≺ 9 {
+                sc.exact_acc ← sc.exact_acc * 10 + d
+            }
+            else {
+                sc.exact_ok ← false
+            }
+            sc.frac_digits ← sc.frac_digits + 1
+            sc.pos ← sc.pos + 1
+        }
+    }
+    return sc
+}
+
+fn read_exp_digits(list<u8> bytes, int start, bool exp_neg) → ExpScan {
+    mut ExpScan es ← ExpScan { valid ← true, has_exp ← true, exp_val ← 0, pos ← start }
+    let int n ← bytes.length()
+    mut int exp_digits ← 0
+    while es.pos ≺ n and is_digit(bytes[es.pos]) {
+        let int d ← (bytes[es.pos] ↦ int) - 48
+        if es.exp_val ≺ 10000 {
+            es.exp_val ← es.exp_val * 10 + d
+        }
+        exp_digits ← exp_digits + 1
+        es.pos ← es.pos + 1
+    }
+    if exp_digits ≡ 0 {
+        es.valid ← false
+        return es
+    }
+    if exp_neg {
+        es.exp_val ← -es.exp_val
+    }
+    return es
+}
+
+fn scan_exponent(list<u8> bytes, int start) → ExpScan {
+    let int n ← bytes.length()
+    if start ≽ n or (bytes[start] ≢ 101 and bytes[start] ≢ 69) {
+        return ExpScan { valid ← true, has_exp ← false, exp_val ← 0, pos ← start }
+    }
+    mut int i ← start + 1
+    mut bool exp_neg ← false
+    if i ≺ n and bytes[i] ≡ 45 {
+        exp_neg ← true
+        i ← i + 1
+    }
+    elif i ≺ n and bytes[i] ≡ 43 {
+        i ← i + 1
+    }
+    return read_exp_digits(bytes, i, exp_neg)
+}
+
+fn scale_exact_exp(mut ParsedNum res, NumScan sc, int exp_val, bool neg) → void {
+    let int adjusted_prec ← sc.frac_digits - exp_val
+    res.precision ← when adjusted_prec ≽ 0 then adjusted_prec else 0
+    if ¬ sc.exact_ok or exp_val ≺ -9 or exp_val ≻ 9 or res.precision ≻ 9 {
+        res.exact_ok ← false
+        res.is_fixed ← false
+        return
+    }
+    mut int acc ← sc.exact_acc
+    if adjusted_prec ≺ 0 {
+        let int mul_pow ← -adjusted_prec
+        if mul_pow ≻ 9 or acc ≻ 100000000000000 / pow10_int(mul_pow) {
+            res.exact_ok ← false
+            res.is_fixed ← false
+            return
+        }
+        acc ← acc * pow10_int(mul_pow)
+    }
+    res.exact_ok ← true
+    res.is_fixed ← true
+    res.scaled_int ← when neg then -acc else acc
+}
+
+fn finalize_number(NumScan sc, ExpScan es, bool neg) → ParsedNum {
+    mut ParsedNum res ← empty_num()
+    mut f64 val ← sc.int_part + sc.frac_part / sc.frac_scale
+    if es.has_exp {
+        val ← val * pow10_f64(es.exp_val)
+    }
+    if neg {
+        val ← -val
+    }
+    let int base_iw ← when sc.int_digits ≻ 0 then sc.int_digits else 1
+    res.valid ← true
+    res.value ← val
+    res.int_width ← when neg then base_iw + 1 else base_iw
+    if es.has_exp {
+        scale_exact_exp(mut res, sc, es.exp_val, neg)
+        return res
+    }
+    res.precision ← sc.frac_digits
+    res.is_fixed ← true
+    res.exact_ok ← sc.exact_ok and sc.frac_digits ≼ 9
+    res.scaled_int ← when neg then -sc.exact_acc else sc.exact_acc
+    return res
+}
+
+fn parse_number(string text) → ParsedNum {
+    let list<u8> bytes ↤ text ↦ list<b8>
+    let int n ← bytes.length()
+    mut int i ← 0
+    while i ≺ n and is_space(bytes[i]) {
+        i ← i + 1
+    }
+    if i ≽ n {
+        return empty_num()
+    }
+    mut bool neg ← false
+    if bytes[i] ≡ 45 {
+        neg ← true
+        i ← i + 1
+    }
+    elif bytes[i] ≡ 43 {
+        i ← i + 1
+    }
+    let NumScan sc ← scan_mantissa(bytes, i)
+    if sc.int_digits ≡ 0 and sc.frac_digits ≡ 0 {
+        return empty_num()
+    }
+    let ExpScan es ← scan_exponent(bytes, sc.pos)
+    if ¬ es.valid {
+        return empty_num()
+    }
+    mut int tail ← es.pos
+    while tail ≺ n and is_space(bytes[tail]) {
+        tail ← tail + 1
+    }
+    if tail ≢ n {
+        return empty_num()
+    }
+    return finalize_number(sc, es, neg)
+}
+
+fn parse_directive_flags(mut FormatSpec spec, list<u8> bytes, int start) → int {
+    mut int i ← start
+    while i ≺ bytes.length() {
+        let u8 fch ← bytes[i]
+        if fch ≡ 45 {
+            spec.flag_left ← true
+        }
+        elif fch ≡ 43 {
+            spec.flag_plus ← true
+        }
+        elif fch ≡ 32 {
+            spec.flag_space ← true
+        }
+        elif fch ≡ 48 {
+            spec.flag_zero ← true
+        }
+        elif fch ≡ 35 {
+            spec.flag_alt ← true
+        }
+        else {
+            break
+        }
+        i ← i + 1
+    }
+    return i
+}
+
+fn is_valid_conv(u8 conv) → bool {
+    return conv ≡ 102 or conv ≡ 70 or conv ≡ 101 or conv ≡ 69 or conv ≡ 103 or conv ≡ 71
+}
+
+fn parse_directive_prec(mut FormatSpec spec, list<u8> bytes, int start) → int {
+    let int n ← bytes.length()
+    if start ≽ n or bytes[start] ≢ 46 {
+        return start
+    }
+    spec.has_prec ← true
+    spec.prec ← 0
+    mut int i ← start + 1
+    while i ≺ n and is_digit(bytes[i]) {
+        spec.prec ← spec.prec * 10 + ((bytes[i] ↦ int) - 48)
+        i ← i + 1
+    }
+    return i
+}
+
+fn parse_directive(mut FormatSpec spec, string fmt, list<u8> bytes, int start) → int {
+    let int n ← bytes.length()
+    mut int i ← parse_directive_flags(mut spec, bytes, start)
+    while i ≺ n and is_digit(bytes[i]) {
+        spec.width ← spec.width * 10 + ((bytes[i] ↦ int) - 48)
+        i ← i + 1
+    }
+    i ← parse_directive_prec(mut spec, bytes, i)
+    if i ≽ n {
+        spec.error ← "format '§' ends in %"(fmt)
+        return -1
+    }
+    let u8 conv ← bytes[i]
+    if ¬ is_valid_conv(conv) {
+        let string ch_s ← slice_bytes_text(bytes, i, i + 1)
+        spec.error ← "format '§' has unknown %§ directive"(fmt, ch_s)
+        return -1
+    }
+    spec.conv ← conv
+    return i + 1
+}
+
+fn parse_format(string fmt) → FormatSpec {
+    mut FormatSpec spec ← default_spec()
+    let list<u8> bytes ↤ fmt ↦ list<b8>
+    let int n ← bytes.length()
+    mut list<u8> cur_buf ← []
+    mut bool found ← false
+    mut int i ← 0
+    while i ≺ n {
+        if bytes[i] ≢ 37 {
+            cur_buf.append(bytes[i])
+            i ← i + 1
+        }
+        elif i + 1 ≽ n {
+            spec.error ← "format '§' ends in %"(fmt)
+            return spec
+        }
+        elif bytes[i + 1] ≡ 37 {
+            cur_buf.append(37 ↦ u8 ⊥ 0)
+            i ← i + 2
+        }
+        else {
+            if found {
+                spec.error ← "format '§' has too many % directives"(fmt)
+                return spec
+            }
+            found ← true
+            spec.prefix ← (cur_buf ↦ list<b8>) ↦ string ⊥ ""
+            cur_buf ← []
+            let int next_i ← parse_directive(mut spec, fmt, bytes, i + 1)
+            if next_i ≺ 0 {
+                return spec
+            }
+            i ← next_i
+        }
+    }
+    if ¬ found {
+        spec.error ← "format '§' has no % directive"(fmt)
+        return spec
+    }
+    spec.suffix ← (cur_buf ↦ list<b8>) ↦ string ⊥ ""
+    spec.valid ← true
+    return spec
+}
+
+fn uint_to_str(int val) → string {
+    if val ≡ 0 {
+        return "0"
+    }
+    mut list<u8> rev ← []
+    mut int v ← val
+    while v ≻ 0 {
+        let int d ← v % 10
+        rev.append((48 + d) ↦ u8 ⊥ 0)
+        v ← v / 10
+    }
+    mut list<u8> out ← []
+    mut int k ← rev.length() - 1
+    while k ≽ 0 {
+        out.append(rev[k])
+        k ← k - 1
+    }
+    return (out ↦ list<b8>) ↦ string ⊥ ""
+}
+
+fn pad_left_zeros(string s, int target_len) → string {
+    if s.length() ≽ target_len {
+        return s
+    }
+    return "§§"(repeat_char(48 ↦ u8 ⊥ 0, target_len - s.length()), s)
+}
+
+fn format_scaled_decimal(int scaled, int scale_prec, int out_prec, int min_width) → string {
+    mut bool neg ← false
+    mut int mag ← scaled
+    if mag ≺ 0 {
+        neg ← true
+        mag ← -mag
+    }
+    mut int adj ← mag
+    if out_prec ≻ scale_prec {
+        adj ← mag * pow10_int(out_prec - scale_prec)
+    }
+    elif out_prec ≺ scale_prec {
+        let int div ← pow10_int(scale_prec - out_prec)
+        adj ← (mag + div / 2) / div
+    }
+    let int factor ← pow10_int(out_prec)
+    let int int_part ← adj / factor
+    let int frac_part ← adj % factor
+    let string int_s ← uint_to_str(int_part)
+    mut string body ← int_s
+    if out_prec ≻ 0 {
+        let string frac_s ← pad_left_zeros(uint_to_str(frac_part), out_prec)
+        body ← "§.§"(int_s, frac_s)
+    }
+    let string sign_s ← when neg then "-" else ""
+    let int total_len ← sign_s.length() + body.length()
+    if total_len ≺ min_width {
+        let string pad ← repeat_char(48 ↦ u8 ⊥ 0, min_width - total_len)
+        return "§§§"(sign_s, pad, body)
+    }
+    return "§§"(sign_s, body)
+}
+
+fn strip_trailing_zeros_g(string body) → string {
+    let list<u8> bytes ↤ body ↦ list<b8>
+    mut int dot ← -1
+    mut int i ← 0
+    while i ≺ bytes.length() {
+        if bytes[i] ≡ 46 {
+            dot ← i
+            break
+        }
+        i ← i + 1
+    }
+    if dot ≺ 0 {
+        return body
+    }
+    mut int end ← bytes.length()
+    while end ≻ dot + 1 and bytes[end - 1] ≡ 48 {
+        end ← end - 1
+    }
+    if end ≡ dot + 1 {
+        end ← dot
+    }
+    return slice_bytes_text(bytes, 0, end)
+}
+
+fn format_f64_fixed(f64 abs_val, int prec, bool alt_form) → string {
+    let int eff_prec ← when prec ≻ 12 then 12 else prec
+    let f64 factor ← pow10_f64(eff_prec)
+    let int rounded ← abs_val * factor ↦ int via half_even ⊥ 0
+    let int div ← pow10_int(eff_prec)
+    let int ip ← rounded / div
+    let int fp ← rounded % div
+    let string int_s ← uint_to_str(ip)
+    if eff_prec ≡ 0 {
+        return when alt_form then "§."(int_s) else int_s
+    }
+    mut string frac_s ← pad_left_zeros(uint_to_str(fp), eff_prec)
+    if prec ≻ eff_prec {
+        frac_s ← "§§"(frac_s, repeat_char(48 ↦ u8 ⊥ 0, prec - eff_prec))
+    }
+    return "§.§"(int_s, frac_s)
+}
+
+fn normalize_sci(f64 abs_val) → int {
+    if abs_val ≼ 0.0 {
+        return 0
+    }
+    mut f64 mant ← abs_val
+    mut int exponent ← 0
+    while mant ≽ 10.0 {
+        mant ← mant / 10.0
+        exponent ← exponent + 1
+    }
+    while mant ≺ 1.0 {
+        mant ← mant * 10.0
+        exponent ← exponent - 1
+    }
+    return exponent
+}
+
+fn format_sci_mantissa(int rounded, int eff_prec, int prec, bool alt_form, bool strip_g) → string {
+    let int div ← pow10_int(eff_prec)
+    let int ip ← rounded / div
+    let int fp ← rounded % div
+    mut string mant_s ← uint_to_str(ip)
+    if eff_prec ≻ 0 {
+        mut string frac_s ← pad_left_zeros(uint_to_str(fp), eff_prec)
+        if prec ≻ eff_prec {
+            frac_s ← "§§"(frac_s, repeat_char(48 ↦ u8 ⊥ 0, prec - eff_prec))
+        }
+        mant_s ← "§.§"(mant_s, frac_s)
+    }
+    elif alt_form {
+        mant_s ← "§."(mant_s)
+    }
+    if strip_g and ¬ alt_form {
+        return strip_trailing_zeros_g(mant_s)
+    }
+    return mant_s
+}
+
+fn format_f64_sci(f64 abs_val, int prec, bool uppercase, bool alt_form, bool strip_g) → string {
+    mut int exponent ← normalize_sci(abs_val)
+    let f64 mant ← when abs_val ≻ 0.0 then abs_val / pow10_f64(exponent) else 0.0
+    let int eff_prec ← when prec ≻ 12 then 12 else prec
+    let f64 factor ← pow10_f64(eff_prec)
+    mut int rounded ← mant * factor ↦ int via half_even ⊥ 0
+    if rounded ≽ 10 * pow10_int(eff_prec) {
+        rounded ← rounded / 10
+        exponent ← exponent + 1
+    }
+    let string mant_s ← format_sci_mantissa(rounded, eff_prec, prec, alt_form, strip_g)
+    let string e_char ← when uppercase then "E" else "e"
+    let string e_sign ← when exponent ≺ 0 then "-" else "+"
+    let int e_mag ← when exponent ≺ 0 then -exponent else exponent
+    let string e_digits ← pad_left_zeros(uint_to_str(e_mag), 2)
+    return "§§§§"(mant_s, e_char, e_sign, e_digits)
+}
+
+fn format_f64_general(f64 abs_val, int prec_in, bool uppercase, bool alt_form) → string {
+    let int p ← when prec_in ≼ 0 then 1 else prec_in
+    mut int exponent ← normalize_sci(abs_val)
+    if abs_val ≻ 0.0 {
+        let f64 m ← abs_val / pow10_f64(exponent)
+        let int check_prec ← when p - 1 ≻ 12 then 12 else p - 1
+        let int rounded ← m * pow10_f64(check_prec) ↦ int via half_even ⊥ 0
+        if rounded ≽ 10 * pow10_int(check_prec) {
+            exponent ← exponent + 1
+        }
+    }
+    if exponent ≺ -4 or exponent ≽ p {
+        return format_f64_sci(abs_val, p - 1, uppercase, alt_form, true)
+    }
+    let int frac_prec ← p - 1 - exponent
+    let string fixed ← format_f64_fixed(abs_val, frac_prec, alt_form)
+    return when alt_form then fixed else strip_trailing_zeros_g(fixed)
+}
+
+fn apply_width_padding(FormatSpec spec, string sign_s, string body) → string {
+    let int content_len ← sign_s.length() + body.length()
+    if content_len ≽ spec.width {
+        return "§§"(sign_s, body)
+    }
+    let int pad ← spec.width - content_len
+    if spec.flag_left {
+        return "§§§"(sign_s, body, repeat_char(32 ↦ u8 ⊥ 0, pad))
+    }
+    if spec.flag_zero {
+        return "§§§"(sign_s, repeat_char(48 ↦ u8 ⊥ 0, pad), body)
+    }
+    return "§§§"(repeat_char(32 ↦ u8 ⊥ 0, pad), sign_s, body)
+}
+
+fn format_with_spec(FormatSpec spec, f64 val) → string {
+    let bool neg ← val ≺ 0.0
+    let f64 abs_val ← when neg then -val else val
+    mut string sign_s ← ""
+    if neg and abs_val ≻ 0.0 {
+        sign_s ← "-"
+    }
+    elif spec.flag_plus {
+        sign_s ← "+"
+    }
+    elif spec.flag_space {
+        sign_s ← " "
+    }
+    let int prec ← when spec.has_prec then spec.prec else 6
+    mut string body ← ""
+    if spec.conv ≡ 102 or spec.conv ≡ 70 {
+        body ← format_f64_fixed(abs_val, prec, spec.flag_alt)
+    }
+    elif spec.conv ≡ 101 or spec.conv ≡ 69 {
+        body ← format_f64_sci(abs_val, prec, spec.conv ≡ 69, spec.flag_alt, false)
+    }
+    else {
+        body ← format_f64_general(abs_val, prec, spec.conv ≡ 71, spec.flag_alt)
+    }
+    let string num_s ← apply_width_padding(spec, sign_s, body)
+    return "§§§"(spec.prefix, num_s, spec.suffix)
+}
+
+fn parse_plan_operands(mut SeqPlan plan, string first_s, string inc_s, string last_s) → bool {
+    plan.first ← parse_number(first_s)
+    if ¬ plan.first.valid {
+        plan.error ← "invalid floating point argument: '§'"(first_s)
+        return false
+    }
+    plan.inc ← parse_number(inc_s)
+    if ¬ plan.inc.valid {
+        plan.error ← "invalid floating point argument: '§'"(inc_s)
+        return false
+    }
+    plan.last ← parse_number(last_s)
+    if ¬ plan.last.valid {
+        plan.error ← "invalid floating point argument: '§'"(last_s)
+        return false
+    }
+    if plan.inc.value ≡ 0.0 {
+        plan.error ← "invalid Zero increment value: '§'"(inc_s)
+        return false
+    }
+    return true
+}
+
+fn build_plan(SeqOpts opts) → SeqPlan {
+    mut SeqPlan plan ← SeqPlan { valid ← false, error ← "", separator ← opts.separator, has_format ← opts.has_format, equal_width ← opts.equal_width, spec ← default_spec(), first ← empty_num(), inc ← empty_num(), last ← empty_num() }
+    if opts.has_format and opts.equal_width {
+        plan.error ← "format string may not be specified when printing equal width strings"
+        return plan
+    }
+    let int n ← opts.operands.length()
+    if n ≡ 0 {
+        plan.error ← "missing operand"
+        return plan
+    }
+    if n ≻ 3 {
+        plan.error ← "extra operand '§'"(opts.operands[3])
+        return plan
+    }
+    let string first_s ← when n ≡ 1 then "1" else opts.operands[0]
+    let string inc_s ← when n ≡ 3 then opts.operands[1] else "1"
+    let string last_s ← opts.operands[n - 1]
+    if ¬ parse_plan_operands(mut plan, first_s, inc_s, last_s) {
+        return plan
+    }
+    if opts.has_format {
+        plan.spec ← parse_format(opts.format_str)
+        if ¬ plan.spec.valid {
+            plan.error ← plan.spec.error
+            return plan
+        }
+    }
+    plan.valid ← true
+    return plan
+}
+
+fn generate_exact(SeqPlan plan, int scale_prec, int display_prec, int min_width) → list<string> {
+    mut list<string> out ← []
+    let int f_s ← plan.first.scaled_int * pow10_int(scale_prec - plan.first.precision)
+    let int i_s ← plan.inc.scaled_int * pow10_int(scale_prec - plan.inc.precision)
+    let int l_s ← plan.last.scaled_int * pow10_int(scale_prec - plan.last.precision)
+    if i_s ≡ 0 {
+        return out
+    }
+    let f64 inv_scale ← pow10_f64(scale_prec)
+    mut int cur ← f_s
+    while (i_s ≻ 0 and cur ≼ l_s) or (i_s ≺ 0 and cur ≽ l_s) {
+        if plan.has_format {
+            out.append(format_with_spec(plan.spec, (cur ↦ f64) / inv_scale))
+        }
+        else {
+            out.append(format_scaled_decimal(cur, scale_prec, display_prec, min_width))
+        }
+        cur ← cur + i_s
+    }
+    return out
+}
+
+fn generate_float(SeqPlan plan, int display_prec, int min_width) → list<string> {
+    mut list<string> out ← []
+    mut FormatSpec def_spec ← default_spec()
+    def_spec.valid ← true
+    def_spec.flag_zero ← plan.equal_width
+    def_spec.width ← min_width
+    def_spec.has_prec ← plan.first.is_fixed and plan.inc.is_fixed
+    def_spec.prec ← display_prec
+    def_spec.conv ← (when plan.first.is_fixed and plan.inc.is_fixed then 102 else 103) ↦ u8 ⊥ 0
+    mut int step_idx ← 0
+    while true {
+        let f64 x ← plan.first.value + (step_idx ↦ f64) * plan.inc.value
+        if (plan.inc.value ≻ 0.0 and x ≻ plan.last.value) or (plan.inc.value ≺ 0.0 and x ≺ plan.last.value) {
+            break
+        }
+        if plan.has_format {
+            out.append(format_with_spec(plan.spec, x))
+        }
+        else {
+            out.append(format_with_spec(def_spec, x))
+        }
+        step_idx ← step_idx + 1
+    }
+    return out
+}
+
+fn generate_from_plan(SeqPlan plan) → list<string> {
+    let int scale_prec ← max_int(plan.first.precision, max_int(plan.inc.precision, plan.last.precision))
+    let int out_prec ← max_int(plan.first.precision, plan.inc.precision)
+    let int display_prec ← when plan.equal_width then max_int(out_prec, plan.last.precision) else out_prec
+    mut int min_width ← 0
+    if plan.equal_width {
+        let int max_iw ← max_int(plan.first.int_width, plan.last.int_width)
+        min_width ← when display_prec ≻ 0 then max_iw + 1 + display_prec else max_iw
+    }
+    if plan.first.exact_ok and plan.inc.exact_ok and plan.last.exact_ok and scale_prec ≼ 9 {
+        return generate_exact(plan, scale_prec, display_prec, min_width)
+    }
+    return generate_float(plan, display_prec, min_width)
+}
+
+@ public
+fn seq_lines(list<string> args) → list<string> {
+    let SeqOpts opts ← parse_args(args)
+    if opts.error ≢ "" or opts.show_help or opts.show_version {
+        return []
+    }
+    let SeqPlan plan ← build_plan(opts)
+    if ¬ plan.valid {
+        return []
+    }
+    return generate_from_plan(plan)
+}
+
+fn write_string(string s) → bool {
+    if s.length() ≡ 0 {
+        return true
+    }
+    let list<b8> bytes ← s ↦ list<b8>
+    do {
+        console.write_bytes(bytes)
+    }
+    catch err {
+        return false
+    }
+    return true
+}
+
+fn emit_items(list<string> items, string separator) → int {
+    if items.length() ≡ 0 {
+        return 0
+    }
+    mut int idx ← 0
+    while idx ≺ items.length() {
+        if idx ≻ 0 and ¬ write_string(separator) {
+            return 1
+        }
+        if ¬ write_string(items[idx]) {
+            return 1
+        }
+        idx ← idx + 1
+    }
+    if ¬ write_string("\n") {
+        return 1
+    }
+    return 0
+}
+
+@ public
+fn run(list<string> args) → int {
+    let SeqOpts opts ← parse_args(args)
+    if opts.show_help {
+        return print_info(help_text())
+    }
+    if opts.show_version {
+        return print_info(version_text())
+    }
+    if opts.error ≢ "" {
+        return fail_error("seq", opts.error)
+    }
+    let SeqPlan plan ← build_plan(opts)
+    if ¬ plan.valid {
+        return fail_error("seq", plan.error)
+    }
+    return emit_items(generate_from_plan(plan), plan.separator)
+}
+
+main {
+    let list<string> sample ← ["-w", "8", "10"]
+    let list<string> lines ← seq_lines(sample)
+    mut int i ← 0
+    while i ≺ lines.length() {
+        console.print(lines[i])
+        i ← i + 1
+    }
+}
+
++++ faber test
+import from "./lib" let { seq_lines, help_text, version_text }
+
+test "generates basic ascending and descending integer ranges" {
+    let list<string> a ← seq_lines(["5"])
+    assert a.length() ≡ 5
+    assert a[0] ≡ "1"
+    assert a[4] ≡ "5"
+
+    let list<string> b ← seq_lines(["10", "-2", "1"])
+    assert b.length() ≡ 5
+    assert b[0] ≡ "10"
+    assert b[4] ≡ "2"
+
+    let list<string> empty ← seq_lines(["5", "1"])
+    assert empty.length() ≡ 0
+}
+
+test "avoids floating-point drift on decimal steps" {
+    let list<string> a ← seq_lines(["0.1", "0.1", "0.3"])
+    assert a.length() ≡ 3
+    assert a[0] ≡ "0.1"
+    assert a[1] ≡ "0.2"
+    assert a[2] ≡ "0.3"
+
+    let list<string> b ← seq_lines(["0", "0.25", "1"])
+    assert b.length() ≡ 5
+    assert b[0] ≡ "0.00"
+    assert b[4] ≡ "1.00"
+}
+
+test "pads equal width with -w including negatives and decimals" {
+    let list<string> a ← seq_lines(["-w", "-2", "2"])
+    assert a.length() ≡ 5
+    assert a[0] ≡ "-2"
+    assert a[2] ≡ "00"
+    assert a[4] ≡ "02"
+
+    let list<string> b ← seq_lines(["-w", "1", "0.5", "10"])
+    assert b[0] ≡ "01.0"
+    assert b[18] ≡ "10.0"
+}
+
+test "formats numbers with -f printf directives" {
+    let list<string> a ← seq_lines(["-f", "num=%04.1f!", "1", "0.5", "2"])
+    assert a.length() ≡ 3
+    assert a[0] ≡ "num=01.0!"
+    assert a[1] ≡ "num=01.5!"
+    assert a[2] ≡ "num=02.0!"
+
+    let list<string> b ← seq_lines(["-f", "%% %+05.2f %%", "-1", "1", "1"])
+    assert b[0] ≡ "% -1.00 %"
+    assert b[1] ≡ "% +0.00 %"
+    assert b[2] ≡ "% +1.00 %"
+}
+
+test "exposes help and version metadata" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "seq (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+08
+09
+10

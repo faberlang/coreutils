@@ -153,9 +153,52 @@ run_pwd_tests() {
     assert_diff "pwd (invalid option)" "$gnu_bin" "$faber_bin" -Z
 }
 
+run_seq_tests() {
+    local gnu_bin faber_bin
+    gnu_bin="$(find_gnu_bin seq)"
+    faber_bin="$(build_util seq)"
+    echo "=== seq ==="
+    assert_diff "seq (LAST)" "$gnu_bin" "$faber_bin" 5
+    assert_diff "seq (FIRST LAST)" "$gnu_bin" "$faber_bin" 2 5
+    assert_diff "seq (FIRST INC LAST)" "$gnu_bin" "$faber_bin" 1 2 10
+    assert_diff "seq (descending)" "$gnu_bin" "$faber_bin" 10 -2 1
+    assert_diff "seq (empty ascending)" "$gnu_bin" "$faber_bin" 5 1
+    assert_diff "seq (empty descending)" "$gnu_bin" "$faber_bin" 1 -1 5
+    assert_diff "seq (negative operands)" "$gnu_bin" "$faber_bin" -1 -1 -3
+    assert_diff "seq (cross zero)" "$gnu_bin" "$faber_bin" -5 2 1
+    assert_diff "seq (0.1 0.1 0.3 exact)" "$gnu_bin" "$faber_bin" 0.1 0.1 0.3
+    assert_diff "seq (0.1 0.2 0.7 exact)" "$gnu_bin" "$faber_bin" 0.1 0.2 0.7
+    assert_diff "seq (0 0.25 1)" "$gnu_bin" "$faber_bin" 0 0.25 1
+    assert_diff "seq (1e2 100 300)" "$gnu_bin" "$faber_bin" 1e2 100 300
+    assert_diff "seq (-w 1 10)" "$gnu_bin" "$faber_bin" -w 1 10
+    assert_diff "seq (-w -2 2)" "$gnu_bin" "$faber_bin" -w -2 2
+    assert_diff "seq (-w -10 5)" "$gnu_bin" "$faber_bin" -w -10 5
+    assert_diff "seq (-w 01 3)" "$gnu_bin" "$faber_bin" -w 01 3
+    assert_diff "seq (-w 1 0.5 10)" "$gnu_bin" "$faber_bin" -w 1 0.5 10
+    assert_diff "seq (-w -1 0.5 10)" "$gnu_bin" "$faber_bin" -w -1 0.5 10
+    assert_diff "seq (-s comma)" "$gnu_bin" "$faber_bin" -s , 1 5
+    assert_diff "seq (-s empty)" "$gnu_bin" "$faber_bin" -s "" 1 3
+    assert_diff "seq (-f %03g)" "$gnu_bin" "$faber_bin" -f '%03g' 1 3
+    assert_diff "seq (-f prefix/suffix)" "$gnu_bin" "$faber_bin" -f 'num=%04.1f!' 1 0.5 2
+    assert_diff "seq (-f +05.2f)" "$gnu_bin" "$faber_bin" -f '%+05.2f' -1 1 1
+    assert_diff "seq (-f left-align)" "$gnu_bin" "$faber_bin" -f '%-5.1f|' 1 2
+    assert_diff "seq (-f %% escape)" "$gnu_bin" "$faber_bin" -f '%% %g %%' 1 2
+    assert_diff "seq (-f %e)" "$gnu_bin" "$faber_bin" -f '%e' 1 2
+    assert_diff "seq (-f %E)" "$gnu_bin" "$faber_bin" -f '%E' 1 2
+    assert_diff "seq (-f %#06.0f)" "$gnu_bin" "$faber_bin" -f '%#06.0f' 1 2
+    assert_diff "seq (missing operand)" "$gnu_bin" "$faber_bin"
+    assert_diff "seq (extra operand)" "$gnu_bin" "$faber_bin" 1 2 3 4
+    assert_diff "seq (zero increment)" "$gnu_bin" "$faber_bin" 1 0 5
+    assert_diff "seq (-w -f conflict)" "$gnu_bin" "$faber_bin" -w -f '%g' 1 3
+    assert_diff "seq (-f no directive)" "$gnu_bin" "$faber_bin" -f 'no_spec' 1 3
+    assert_diff "seq (-f too many directives)" "$gnu_bin" "$faber_bin" -f '%f %f' 1 3
+    assert_diff "seq (-f unknown %d)" "$gnu_bin" "$faber_bin" -f '%d' 1 3
+    assert_diff "seq (invalid number)" "$gnu_bin" "$faber_bin" abc
+}
+
 TARGETS=("$@")
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    TARGETS=(true false echo basename dirname pwd)
+    TARGETS=(true false echo basename dirname pwd seq)
 fi
 
 for util in "${TARGETS[@]}"; do
@@ -166,6 +209,7 @@ for util in "${TARGETS[@]}"; do
         basename) run_basename_tests ;;
         dirname)  run_dirname_tests ;;
         pwd)      run_pwd_tests ;;
+        seq)      run_seq_tests ;;
         *)
             echo "error: no differential test suite registered for '$util' yet" >&2
             FAIL=$((FAIL + 1))
