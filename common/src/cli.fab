@@ -1,0 +1,87 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+Shared CLI formatting and argument-inspection helpers for
+\texttt{@faberlang/coreutils}. Individual utility packages resolve this module
+as \texttt{common:cli} via \texttt{library\_home = ".."} in their
+\texttt{faber.toml}.
+
+\subsection*{Provided Helpers}
+\begin{itemize}
+  \item \texttt{format\_version(prog)} — emits a consistent version banner for
+        \texttt{--version} output.
+  \item \texttt{format\_error(prog, message)} and
+        \texttt{format\_target\_error(prog, target, message)} — formats
+        GNU-style diagnostics (\texttt{prog: target: reason}) for
+        \texttt{stderr}.
+  \item \texttt{is\_sole\_flag(args, flag)} — returns \texttt{true} only when
+        \texttt{args} contains a single element equal to \texttt{flag},
+        matching GNU \texttt{true}/\texttt{false} option semantics.
+\end{itemize}
+
++++ faber
+import from "norma:console"
+
+@ public
+const string PACKAGE_VERSION = "0.1.0"
+
+@ public
+fn format_version(string prog) → string {
+    return "§ (faberlang/coreutils) §"(prog, PACKAGE_VERSION)
+}
+
+@ public
+fn format_error(string prog, string message) → string {
+    return "§: §"(prog, message)
+}
+
+@ public
+fn format_target_error(string prog, string target, string message) → string {
+    return "§: §: §"(prog, target, message)
+}
+
+@ public
+fn is_sole_flag(list<string> args, string flag) → bool {
+    if args.length() ≢ 1 {
+        return false
+    }
+    let string first ← args.get(0) ⁇ ""
+    return first ≡ flag
+}
+
+main {
+    console.print(format_version("common"))
+    console.print(format_target_error("cat", "missing.txt", "No such file or directory"))
+}
+
++++ faber test
+import from "./cli" let {
+    format_version,
+    format_error,
+    format_target_error,
+    is_sole_flag
+}
+
+test "formats version banner" {
+    assert format_version("true") ≡ "true (faberlang/coreutils) 0.1.0"
+}
+
+test "formats GNU-style diagnostics" {
+    assert format_error("wc", "invalid option") ≡ "wc: invalid option"
+    assert format_target_error("cat", "foo", "Permission denied") ≡ "cat: foo: Permission denied"
+}
+
+test "detects sole flag only when argc is 1" {
+    let list<string> one ← ["--help"]
+    let list<string> two ← ["--help", "extra"]
+    let list<string> empty_args ← []
+    assert is_sole_flag(one, "--help")
+    assert ¬is_sole_flag(two, "--help")
+    assert ¬is_sole_flag(empty_args, "--help")
+}
+
++++ text stdout
+common (faberlang/coreutils) 0.1.0
+cat: missing.txt: No such file or directory

@@ -1,0 +1,61 @@
+# faberlang/coreutils
+
+Standalone GNU coreutils implementations written in [Faber](https://faberlang.org), targeting **POSIX.1-2024 + GNU coreutils 9.x** compatibility.
+
+Each utility is an independent Faber package at the repository root (for example `@faberlang/coreutils/true`, `@faberlang/coreutils/cat`), built either as a standalone native binary via Cranelift (`faber build -t clif`) or run directly on the Cranelift JIT (`faber run`), and cross-verified across compiler targets with `faber corpus`.
+
+## Architecture
+
+- **Pure Faber:** Utilities use only the embedded `norma:*` standard library and the small shared `@faberlang/coreutils/common` package. Missing `norma` or compiler capabilities are logged in [`NORMA_GAPS.md`](NORMA_GAPS.md) and filed upstream against `faberlang/faber` rather than worked around with FFI shims.
+- **Per-package layout:** Every utility lives in `<util>/` with:
+  - `faber.toml` — standalone binary manifest (`library_home = ".."` to resolve `common:*`).
+  - `src/lib.fab` — `+++ toml`, `+++ latex explain` (exact compatibility spec & flag matrix), `+++ faber` (importable library), `+++ faber test` (inline unit tests), and `+++ text stdout` (deterministic corpus output).
+  - `src/main.fab` — thin CLI entrypoint wiring OS `argv`, `stdin`/`stdout`/`stderr`, and exit codes into `lib`.
+- **Dual verification:**
+  1. `faber check`, `faber test`, and `faber corpus` verify library behavior and cross-target parity (Cranelift, Rust, C, etc.).
+  2. `scripts/diff-test.sh` compares compiled standalone binaries directly against system GNU coreutils on stdout bytes, stderr, and exit codes.
+
+## Quickstart
+
+Requires `faber` (tested with `1.35.0`; see [faberlang.org/install.md](https://faberlang.org/install.md)).
+
+```bash
+# Check and test a package
+faber check true
+faber test true
+
+# Run a package via Cranelift JIT
+faber run true
+
+# Build a standalone native binary
+faber build true -t clif -o dist/true
+
+# Verify deterministic corpus output (Cranelift JIT or another target)
+faber corpus --library-home . true/src/lib.fab
+faber corpus --library-home . --target rust true/src/lib.fab
+
+# Run differential tests against GNU coreutils
+./scripts/diff-test.sh true false
+```
+
+## Phase 1 Status
+
+| Utility | Wave | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| `common` | Foundation | Scaffolded | Shared CLI option helpers & error formatting |
+| `true` | 1A | Scaffolded | `--help`, `--version`, exit `0` |
+| `false` | 1A | Scaffolded | `--help`, `--version`, exit `1` |
+| `echo` | 1A | Planned | `-n`, `-e`, `-E`, escape sequences |
+| `basename` | 1B | Planned | `-a`, `-s`, `-z`, POSIX path rules |
+| `dirname` | 1B | Planned | `-z`, POSIX path rules |
+| `seq` | 1B | Planned | `-s`, `-w`, `-f`, numeric ranges |
+| `cat` | 1C | Planned | Multi-file + stdin (`-`), `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A` |
+| `wc` | 1C | Planned | `-c`, `-m`, `-w`, `-l`, `-L`, totals |
+| `head` | 1C | Planned | `-n`, `-c`, negative counts, size suffixes, `-q`, `-v` |
+| `tail` | 1C | Planned | `-n`, `-c`, `+N` offsets (`-f` tracked in `NORMA_GAPS.md`) |
+| `tee` | 1C | Planned | `-a`, `-i`, multi-output fanout |
+| `yes` | 1C | Planned | Infinite output, `SIGPIPE`/`EPIPE` handling |
+
+## License
+
+Dual-licensed under MIT OR Apache-2.0, matching the rest of the Faber ecosystem.

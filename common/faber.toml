@@ -1,0 +1,15 @@
+[package]
+name = "common"
+version = "0.1.0"
+edition = "balbus"
+
+[library]
+provider = "common"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+target = "clif"
+targets = ["clif"]

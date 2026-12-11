@@ -1,0 +1,17 @@
+# Build outputs
+dist/
+target/
+build/
+*.o
+*.a
+*.so
+*.dylib
+
+# Faber caches and generated artifacts
+.faber/
+.faber-cache/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~

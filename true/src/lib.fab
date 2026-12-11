@@ -1,0 +1,84 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Specification \& Compatibility}
+Implements \texttt{true} targeting \textbf{POSIX.1-2024} and
+\textbf{GNU coreutils 9.x}.
+
+\begin{tabular}{lll}
+\textbf{Option / Behavior} & \textbf{Standard} & \textbf{Status} \\
+\hline
+Exit with status \texttt{0} & POSIX.1-2024 & Supported \\
+Ignore arbitrary operands / unknown flags & POSIX.1-2024 & Supported \\
+\texttt{--help} (only when sole argument) & GNU 9.x & Supported \\
+\texttt{--version} (only when sole argument) & GNU 9.x & Supported \\
+\end{tabular}
+
+\subsection*{Exit Status}
+Returns \texttt{0}, including when \texttt{--help} or \texttt{--version} is
+passed as the sole argument (or \texttt{1} if writing help/version output fails).
+
++++ faber
+import from "norma:console"
+import from "common:cli" let { format_version, is_sole_flag }
+
+@ public
+fn help_text() → string {
+    return "Usage: true [ignored command line arguments]\n  or:  true OPTION\nExit with a status code indicating success.\n\n      --help        display this help and exit\n      --version     output version information and exit"
+}
+
+@ public
+fn version_text() → string {
+    return format_version("true")
+}
+
+@ public
+fn run(list<string> args) → int {
+    if is_sole_flag(args, "--help") {
+        do {
+            console.print(help_text())
+        }
+        catch err {
+            return 1
+        }
+        return 0
+    }
+    if is_sole_flag(args, "--version") {
+        do {
+            console.print(version_text())
+        }
+        catch err {
+            return 1
+        }
+        return 0
+    }
+    return 0
+}
+
+main {
+    let list<string> empty_args ← []
+    let int status ← run(empty_args)
+    console.print("status=§"(status))
+}
+
++++ faber test
+import from "./lib" let { run, help_text, version_text }
+
+test "true exits 0 with no arguments" {
+    let list<string> empty_args ← []
+    assert run(empty_args) ≡ 0
+}
+
+test "true exits 0 with arbitrary ignored arguments" {
+    let list<string> extra ← ["foo", "--unknown", "-x"]
+    assert run(extra) ≡ 0
+}
+
+test "true exposes help and version text" {
+    assert help_text() ≢ ""
+    assert version_text() ≡ "true (faberlang/coreutils) 0.1.0"
+}
+
++++ text stdout
+status=0
