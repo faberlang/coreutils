@@ -1,12 +1,12 @@
 [package]
-name = "true"
+name = "false"
 version = "0.1.0"
 edition = "balbus"
 
 [paths]
 source = "src"
 entry = "main.fab"
-library_home = ".."
+library_home = "../.."
 
 [build]
 kind = "bin"

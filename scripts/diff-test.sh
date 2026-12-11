@@ -31,7 +31,7 @@ build_util() {
     local name="$1"
     local out_dir="$DIST_DIR/$name"
     mkdir -p "$out_dir"
-    faber build "$ROOT_DIR/$name" -t clif -o "$out_dir" >/dev/null
+    faber build "$ROOT_DIR/gnu/$name" -t clif -o "$out_dir" >/dev/null
     if [[ -x "$out_dir/$name" ]]; then
         echo "$out_dir/$name"
     else

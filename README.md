@@ -2,13 +2,13 @@
 
 Standalone GNU coreutils implementations written in [Faber](https://faberlang.org), targeting **POSIX.1-2024 + GNU coreutils 9.x** compatibility.
 
-Each utility is an independent Faber package at the repository root (for example `@faberlang/coreutils/true`, `@faberlang/coreutils/cat`), built either as a standalone native binary via Cranelift (`faber build -t clif`) or run directly on the Cranelift JIT (`faber run`), and cross-verified across compiler targets with `faber corpus`.
+Each utility is an independent Faber package grouped under `gnu/` (for example `gnu/true`, `gnu/cat`), built either as a standalone native binary via Cranelift (`faber build gnu/true -t clif`) or run directly on the Cranelift JIT (`faber run gnu/true`), and cross-verified across compiler targets with `faber corpus`.
 
 ## Architecture
 
-- **Pure Faber:** Utilities use only the embedded `norma:*` standard library and the small shared `@faberlang/coreutils/common` package. Missing `norma` or compiler capabilities are logged in [`NORMA_GAPS.md`](NORMA_GAPS.md) and filed upstream against `faberlang/faber` rather than worked around with FFI shims.
-- **Per-package layout:** Every utility lives in `<util>/` with:
-  - `faber.toml` — standalone binary manifest (`library_home = ".."` to resolve `common:*`).
+- **Pure Faber:** Utilities use only the embedded `norma:*` standard library and the small shared `common` package. Missing `norma` or compiler capabilities are logged in [`NORMA_GAPS.md`](NORMA_GAPS.md) and filed upstream against `faberlang/faber` rather than worked around with FFI shims.
+- **Per-package layout:** Shared helpers live in `common/`; GNU utilities live in `gnu/<util>/` with:
+  - `faber.toml` — standalone binary manifest (`library_home = "../.."` to resolve `common:*`).
   - `src/lib.fab` — `+++ toml`, `+++ latex explain` (exact compatibility spec & flag matrix), `+++ faber` (importable library), `+++ faber test` (inline unit tests), and `+++ text stdout` (deterministic corpus output).
   - `src/main.fab` — thin CLI entrypoint wiring OS `argv`, `stdin`/`stdout`/`stderr`, and exit codes into `lib`.
 - **Dual verification:**
@@ -21,18 +21,18 @@ Requires `faber` (tested with `1.35.0`; see [faberlang.org/install.md](https://f
 
 ```bash
 # Check and test a package
-faber check true
-faber test true
+faber check gnu/true
+faber test gnu/true
 
 # Run a package via Cranelift JIT
-faber run true
+faber run gnu/true
 
 # Build a standalone native binary
-faber build true -t clif -o dist/true
+faber build gnu/true -t clif -o dist/true
 
 # Verify deterministic corpus output (Cranelift JIT or another target)
-faber corpus --library-home . true/src/lib.fab
-faber corpus --library-home . --target rust true/src/lib.fab
+faber corpus --library-home . gnu/true/src/lib.fab
+faber corpus --library-home . --target rust gnu/true/src/lib.fab
 
 # Run differential tests against GNU coreutils
 ./scripts/diff-test.sh true false

@@ -5,7 +5,7 @@ locale = "en"
 \subsection*{Overview}
 Shared CLI formatting and argument-inspection helpers for
 \texttt{@faberlang/coreutils}. Individual utility packages resolve this module
-as \texttt{common:cli} via \texttt{library\_home = ".."} in their
+as \texttt{common:cli} via \texttt{library\_home = "../.."} in their
 \texttt{faber.toml}.
 
 \subsection*{Provided Helpers}
